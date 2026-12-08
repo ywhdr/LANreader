@@ -8,11 +8,6 @@ import com.ywhdr.lanreader.core.model.ServerProfile
 import com.ywhdr.lanreader.core.network.LrrApiClient
 import com.ywhdr.lanreader.core.network.ServerAuthInterceptor
 import com.ywhdr.lanreader.core.network.Thumbnail202Interceptor
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -24,7 +19,6 @@ import java.util.concurrent.atomic.AtomicReference
  */
 class AppContainer(context: Context) {
   private val appContext = context.applicationContext
-  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
   val json: Json = Json {
     ignoreUnknownKeys = true
@@ -36,15 +30,8 @@ class AppContainer(context: Context) {
   val preferencesRepository = PreferencesRepository(appContext, json)
   val localCacheRepository = LocalCacheRepository(appContext, json)
 
+  // Single source of truth updated synchronously by LrrRepository before emitting activeServer
   private val activeProfileRef = AtomicReference<ServerProfile?>(null)
-
-  init {
-    scope.launch {
-      preferencesRepository.activeServer.collectLatest { profile ->
-        activeProfileRef.set(profile)
-      }
-    }
-  }
 
   val okHttpClient: OkHttpClient = OkHttpClient.Builder()
     .connectTimeout(8, TimeUnit.SECONDS)
@@ -68,5 +55,6 @@ class AppContainer(context: Context) {
     apiClient = apiClient,
     preferencesRepository = preferencesRepository,
     localCacheRepository = localCacheRepository,
+    onActiveProfileUpdated = { profile -> activeProfileRef.set(profile) },
   )
 }

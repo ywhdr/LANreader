@@ -30,6 +30,7 @@ class LrrRepository(
   val apiClient: LrrApiClient,
   val preferencesRepository: PreferencesRepository,
   val localCacheRepository: LocalCacheRepository,
+  private val onActiveProfileUpdated: (ServerProfile?) -> Unit = {},
 ) {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -66,7 +67,10 @@ class LrrRepository(
       preferencesRepository.activeServer.collectLatest { profile ->
         val changed = _activeServer.value?.id != profile?.id ||
           _activeServer.value?.baseUrl != profile?.baseUrl ||
-          _activeServer.value?.apiKey != profile?.apiKey
+          _activeServer.value?.apiKey != profile?.apiKey ||
+          _activeServer.value?.customHeaders != profile?.customHeaders
+        // Update OkHttp/ApiClient profile synchronously BEFORE exposing to UI collectors
+        onActiveProfileUpdated(profile)
         _activeServer.value = profile
         if (profile != null && changed) {
           _progressOverrides.value = emptyMap()
@@ -213,7 +217,7 @@ class LrrRepository(
         ArchivePagingSource(
           apiClient = apiClient,
           filter = filter,
-          serverInfo = info,
+          serverInfoProvider = { _serverInfo.value },
         )
       },
     ).flow

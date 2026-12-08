@@ -211,8 +211,10 @@ fun LibraryScreen(
             LoadingStateView("正在拉取书库…")
           }
           refreshState is LoadState.Error && pagingItems.itemCount == 0 -> {
+            val detail = refreshState.error.message?.takeIf { it.isNotBlank() }
+              ?: "无法加载书库 (${refreshState.error::class.simpleName})"
             ErrorStateView(
-              message = refreshState.error.message ?: "无法加载书库",
+              message = detail,
               onRetry = { pagingItems.retry() },
             )
           }

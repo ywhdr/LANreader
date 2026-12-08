@@ -8,12 +8,14 @@ import com.ywhdr.lanreader.core.model.ServerProfile
 import com.ywhdr.lanreader.core.model.StampAnnotation
 import com.ywhdr.lanreader.core.model.TagSuggestion
 import com.ywhdr.lanreader.core.model.TankoubonDetail
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Call
@@ -52,6 +54,17 @@ class LrrApiException(
   val httpCode: Int,
   override val message: String,
 ) : IOException(message)
+
+/**
+ * Like [runCatching], but never swallows coroutine [CancellationException].
+ */
+private inline fun <T> safeApiCall(block: () -> T): Result<T> = try {
+  Result.success(block())
+} catch (ce: CancellationException) {
+  throw ce
+} catch (t: Throwable) {
+  Result.failure(t)
+}
 
 class LrrApiClient(
   val okHttpClient: OkHttpClient,
@@ -107,7 +120,6 @@ class LrrApiClient(
     ) {
       return cleanPath
     }
-    // Avoid duplicating baseUrl path prefix if LANraragi already included baseurl in url_for(...)
     val baseHttp = base.toHttpUrlOrNull() ?: return "$base$cleanPath"
     val basePathPrefix = baseHttp.encodedPath.trimEnd('/')
     val origin = "${baseHttp.scheme}://${baseHttp.host}${if (baseHttp.port != HttpUrl.defaultPort(baseHttp.scheme)) ":${baseHttp.port}" else ""}"
@@ -120,7 +132,7 @@ class LrrApiClient(
     }
   }
 
-  suspend fun testConnection(profile: ServerProfile): Result<ServerInfo> = runCatching {
+  suspend fun testConnection(profile: ServerProfile): Result<ServerInfo> = safeApiCall {
     val url = baseUrlBuilder(profile)
       .addPathSegment("api")
       .addPathSegment("info")
@@ -135,7 +147,7 @@ class LrrApiClient(
     json.decodeFromString<ServerInfoDto>(body).toDomain()
   }
 
-  suspend fun getServerInfo(): Result<ServerInfo> = runCatching {
+  suspend fun getServerInfo(): Result<ServerInfo> = safeApiCall {
     val url = baseUrlBuilder()
       .addPathSegment("api")
       .addPathSegment("info")
@@ -148,19 +160,19 @@ class LrrApiClient(
     filter: SearchFilterState,
     start: Int,
     serverInfo: ServerInfo?,
-  ): Result<SearchResultPage> = runCatching {
+  ): Result<SearchResultPage> = safeApiCall {
     val url = baseUrlBuilder()
       .addPathSegment("api")
       .addPathSegment("search")
       .apply {
-        if (filter.query.isNotBlank()) addQueryParameter("filter", filter.query)
+        addQueryParameter("filter", filter.query)
         if (filter.categoryId.isNotBlank()) addQueryParameter("category", filter.categoryId)
         addQueryParameter("start", start.toString())
         addQueryParameter("sortby", filter.sortBy.apiValue)
         addQueryParameter("order", filter.sortOrder.apiValue)
-        addQueryParameter("newonly", filter.newOnly.toString())
-        addQueryParameter("untaggedonly", filter.untaggedOnly.toString())
-        if (serverInfo == null || serverInfo.isAtLeast(0, 9, 30)) {
+        if (filter.newOnly) addQueryParameter("newonly", "true")
+        if (filter.untaggedOnly) addQueryParameter("untaggedonly", "true")
+        if (serverInfo != null && serverInfo.isAtLeast(0, 9, 30)) {
           addQueryParameter("groupby_tanks", filter.groupTankoubons.toString())
         }
         if (filter.hideCompleted) {
@@ -172,7 +184,7 @@ class LrrApiClient(
     val response = executeRaw(Request.Builder().url(url).get().build())
     response.use { res ->
       if (res.code == 204) {
-        return@runCatching SearchResultPage(emptyList(), 0, 0)
+        return@safeApiCall SearchResultPage(emptyList(), 0, 0)
       }
       val body = res.body?.string().orEmpty()
       if (!res.isSuccessful) {
@@ -181,8 +193,8 @@ class LrrApiClient(
       val dto = json.decodeFromString<SearchResponseDto>(body)
       SearchResultPage(
         items = dto.data.map { it.toDomain() },
-        totalRecords = dto.recordsTotal,
-        filteredRecords = dto.recordsFiltered,
+        totalRecords = dto.recordsTotal.asFlexibleInt(0),
+        filteredRecords = dto.recordsFiltered.asFlexibleInt(dto.data.size),
       )
     }
   }
@@ -191,7 +203,7 @@ class LrrApiClient(
     filter: SearchFilterState,
     count: Int = 5,
     serverInfo: ServerInfo? = null,
-  ): Result<List<ArchiveItem>> = runCatching {
+  ): Result<List<ArchiveItem>> = safeApiCall {
     val url = baseUrlBuilder()
       .addPathSegment("api")
       .addPathSegment("search")
@@ -200,9 +212,9 @@ class LrrApiClient(
         if (filter.query.isNotBlank()) addQueryParameter("filter", filter.query)
         if (filter.categoryId.isNotBlank()) addQueryParameter("category", filter.categoryId)
         addQueryParameter("count", count.coerceIn(1, 50).toString())
-        addQueryParameter("newonly", filter.newOnly.toString())
-        addQueryParameter("untaggedonly", filter.untaggedOnly.toString())
-        if (serverInfo == null || serverInfo.isAtLeast(0, 9, 30)) {
+        if (filter.newOnly) addQueryParameter("newonly", "true")
+        if (filter.untaggedOnly) addQueryParameter("untaggedonly", "true")
+        if (serverInfo != null && serverInfo.isAtLeast(0, 9, 30)) {
           addQueryParameter("groupby_tanks", filter.groupTankoubons.toString())
         }
         if (filter.hideCompleted) {
@@ -215,7 +227,7 @@ class LrrApiClient(
     json.decodeFromString<RandomSearchResponseDto>(body).data.map { it.toDomain() }
   }
 
-  suspend fun getArchiveMetadata(id: String): Result<ArchiveItem> = runCatching {
+  suspend fun getArchiveMetadata(id: String): Result<ArchiveItem> = safeApiCall {
     val url = baseUrlBuilder()
       .addPathSegment("api")
       .addPathSegment("archives")
@@ -226,7 +238,7 @@ class LrrApiClient(
     json.decodeFromString<ArchiveDto>(body).toDomain()
   }
 
-  suspend fun getArchiveCategories(id: String): Result<List<CategoryItem>> = runCatching {
+  suspend fun getArchiveCategories(id: String): Result<List<CategoryItem>> = safeApiCall {
     val url = baseUrlBuilder()
       .addPathSegment("api")
       .addPathSegment("archives")
@@ -237,7 +249,7 @@ class LrrApiClient(
     json.decodeFromString<ArchiveCategoriesResponseDto>(body).categories.map { it.toDomain() }
   }
 
-  suspend fun getArchiveFiles(id: String, force: Boolean = false): Result<List<String>> = runCatching {
+  suspend fun getArchiveFiles(id: String, force: Boolean = false): Result<List<String>> = safeApiCall {
     val url = baseUrlBuilder()
       .addPathSegment("api")
       .addPathSegment("archives")
@@ -249,16 +261,18 @@ class LrrApiClient(
       .build()
     val body = executeString(Request.Builder().url(url).get().build())
     val dto = json.decodeFromString<ArchiveFilesResponseDto>(body)
-    if (!dto.error.isNullOrBlank()) {
-      throw LrrApiException(500, dto.error)
+    val errText = dto.error.asFlexibleString()
+    if (errText.isNotBlank()) {
+      throw LrrApiException(500, errText)
     }
-    if (force && dto.job != null) {
-      waitForMinionJob(dto.job)
+    val jobId = dto.job.asFlexibleInt(-1)
+    if (force && jobId > 0) {
+      waitForMinionJob(jobId)
     }
     dto.pages.mapNotNull { resolvePageUrl(it) }
   }
 
-  suspend fun generatePageThumbnails(id: String): PageThumbGenResult = runCatching {
+  suspend fun generatePageThumbnails(id: String): PageThumbGenResult = safeApiCall {
     val url = baseUrlBuilder()
       .addPathSegment("api")
       .addPathSegment("archives")
@@ -272,7 +286,9 @@ class LrrApiClient(
       when (res.code) {
         200 -> PageThumbGenResult.Complete
         202 -> {
-          val jobId = json.parseToJsonElement(body).jsonObject["job"]?.jsonPrimitive?.intOrNull
+          val jobId = runCatching {
+            json.parseToJsonElement(body).jsonObject["job"]?.jsonPrimitive?.intOrNull
+          }.getOrNull()
           if (jobId != null) PageThumbGenResult.Queued(jobId) else PageThumbGenResult.Complete
         }
         else -> PageThumbGenResult.Failed("HTTP ${res.code}")
@@ -280,7 +296,7 @@ class LrrApiClient(
     }
   }.getOrElse { PageThumbGenResult.Failed(it.message ?: "生成缩略图失败") }
 
-  suspend fun getMinionStatus(jobId: Int): Result<MinionJobStatus> = runCatching {
+  suspend fun getMinionStatus(jobId: Int): Result<MinionJobStatus> = safeApiCall {
     val url = baseUrlBuilder()
       .addPathSegment("api")
       .addPathSegment("minion")
@@ -292,12 +308,12 @@ class LrrApiClient(
     val processed = buildSet {
       for ((k, v) in dto.notes) {
         val pageNum = k.toIntOrNull() ?: continue
-        if ((v as? kotlinx.serialization.json.JsonPrimitive)?.content == "processed") {
+        if (v.asFlexibleString() == "processed") {
           add(pageNum - 1)
         }
       }
     }
-    MinionJobStatus(state = dto.state, totalPages = totalPages, processedPages = processed)
+    MinionJobStatus(state = dto.state.asFlexibleString(), totalPages = totalPages, processedPages = processed)
   }
 
   private suspend fun waitForMinionJob(jobId: Int) {
@@ -312,7 +328,7 @@ class LrrApiClient(
     id: String,
     zeroBasedPage: Int,
     isTankoubon: Boolean = id.startsWith("TANK_"),
-  ): Result<Unit> = runCatching {
+  ): Result<Unit> = safeApiCall {
     val oneBasedPage = (zeroBasedPage + 1).coerceAtLeast(1)
     val url = baseUrlBuilder()
       .addPathSegment("api")
@@ -324,7 +340,7 @@ class LrrApiClient(
     executeString(Request.Builder().url(url).put(emptyRequestBody()).build())
   }
 
-  suspend fun clearNewFlag(id: String): Result<Unit> = runCatching {
+  suspend fun clearNewFlag(id: String): Result<Unit> = safeApiCall {
     val url = baseUrlBuilder()
       .addPathSegment("api")
       .addPathSegment("archives")
@@ -334,7 +350,7 @@ class LrrApiClient(
     executeString(Request.Builder().url(url).delete().build())
   }
 
-  suspend fun setNewFlag(id: String): Result<Unit> = runCatching {
+  suspend fun setNewFlag(id: String): Result<Unit> = safeApiCall {
     val url = baseUrlBuilder()
       .addPathSegment("api")
       .addPathSegment("archives")
@@ -344,7 +360,7 @@ class LrrApiClient(
     executeString(Request.Builder().url(url).put(emptyRequestBody()).build())
   }
 
-  suspend fun getCategories(): Result<List<CategoryItem>> = runCatching {
+  suspend fun getCategories(): Result<List<CategoryItem>> = safeApiCall {
     val url = baseUrlBuilder()
       .addPathSegment("api")
       .addPathSegment("categories")
@@ -353,17 +369,17 @@ class LrrApiClient(
     json.decodeFromString<List<CategoryDto>>(body).map { it.toDomain() }
   }
 
-  suspend fun getBookmarkLink(): Result<String?> = runCatching {
+  suspend fun getBookmarkLink(): Result<String?> = safeApiCall {
     val url = baseUrlBuilder()
       .addPathSegment("api")
       .addPathSegment("categories")
       .addPathSegment("bookmark_link")
       .build()
     val body = executeString(Request.Builder().url(url).get().build())
-    json.decodeFromString<BookmarkLinkResponseDto>(body).categoryId?.takeIf { it.isNotBlank() }
+    json.decodeFromString<BookmarkLinkResponseDto>(body).categoryId.asFlexibleString().takeIf { it.isNotBlank() }
   }
 
-  suspend fun setBookmarkLink(categoryId: String): Result<Unit> = runCatching {
+  suspend fun setBookmarkLink(categoryId: String): Result<Unit> = safeApiCall {
     val url = baseUrlBuilder()
       .addPathSegment("api")
       .addPathSegment("categories")
@@ -373,7 +389,7 @@ class LrrApiClient(
     executeString(Request.Builder().url(url).put(emptyRequestBody()).build())
   }
 
-  suspend fun createCategory(name: String, search: String? = null, pinned: Boolean = false): Result<String> = runCatching {
+  suspend fun createCategory(name: String, search: String? = null, pinned: Boolean = false): Result<String> = safeApiCall {
     val url = baseUrlBuilder()
       .addPathSegment("api")
       .addPathSegment("categories")
@@ -387,13 +403,14 @@ class LrrApiClient(
       .build()
     val body = executeString(Request.Builder().url(url).put(form).build())
     val dto = json.decodeFromString<CreateCategoryResponseDto>(body)
-    if (dto.categoryId.isBlank()) {
-      throw LrrApiException(500, dto.error ?: "创建分类失败")
+    val createdId = dto.categoryId.asFlexibleString()
+    if (createdId.isBlank()) {
+      throw LrrApiException(500, dto.error.asFlexibleString("创建分类失败"))
     }
-    dto.categoryId
+    createdId
   }
 
-  suspend fun addToCategory(categoryId: String, archiveId: String): Result<Unit> = runCatching {
+  suspend fun addToCategory(categoryId: String, archiveId: String): Result<Unit> = safeApiCall {
     val url = baseUrlBuilder()
       .addPathSegment("api")
       .addPathSegment("categories")
@@ -403,7 +420,7 @@ class LrrApiClient(
     executeString(Request.Builder().url(url).put(emptyRequestBody()).build())
   }
 
-  suspend fun removeFromCategory(categoryId: String, archiveId: String): Result<Unit> = runCatching {
+  suspend fun removeFromCategory(categoryId: String, archiveId: String): Result<Unit> = safeApiCall {
     val url = baseUrlBuilder()
       .addPathSegment("api")
       .addPathSegment("categories")
@@ -413,7 +430,7 @@ class LrrApiClient(
     executeString(Request.Builder().url(url).delete().build())
   }
 
-  suspend fun getTagStats(): Result<List<TagSuggestion>> = runCatching {
+  suspend fun getTagStats(): Result<List<TagSuggestion>> = safeApiCall {
     val url = baseUrlBuilder()
       .addPathSegment("api")
       .addPathSegment("database")
@@ -425,7 +442,7 @@ class LrrApiClient(
       .sortedByDescending { it.weight }
   }
 
-  suspend fun getTankoubonFull(id: String): Result<TankoubonDetail> = runCatching {
+  suspend fun getTankoubonFull(id: String): Result<TankoubonDetail> = safeApiCall {
     val url = baseUrlBuilder()
       .addPathSegment("api")
       .addPathSegment("tankoubons")
@@ -440,26 +457,24 @@ class LrrApiClient(
     val fullArchives = if (tank.fullData.isNotEmpty()) {
       tank.fullData.map { it.toDomain() }
     } else {
-      // Fallback for older LANraragi builds where full_data isn't returned inline
       tank.archives.mapNotNull { arcId -> getArchiveMetadata(arcId).getOrNull() }
     }
 
-    val rawProgress = tank.progress ?: 0
+    val rawProgress = tank.progress.asFlexibleInt(0)
     val zeroBased = if (rawProgress > 0) rawProgress - 1 else 0
-    val mergedTags = runCatching { getTankoubonTags(id).getOrNull() }.getOrNull()
-      ?: tank.tags.orEmpty()
+    val mergedTags = getTankoubonTags(id).getOrNull() ?: tank.tags.asFlexibleString()
 
     TankoubonDetail(
-      id = tank.id.ifBlank { id },
-      name = tank.name.ifBlank { id },
-      summary = tank.summary.orEmpty(),
+      id = tank.id.asFlexibleString().ifBlank { id },
+      name = tank.name.asFlexibleString().ifBlank { id },
+      summary = tank.summary.asFlexibleString(),
       tagsRaw = mergedTags,
       progress = zeroBased,
       archives = fullArchives,
     )
   }
 
-  suspend fun getTankoubonTags(id: String): Result<String> = runCatching {
+  suspend fun getTankoubonTags(id: String): Result<String> = safeApiCall {
     val url = baseUrlBuilder()
       .addPathSegment("api")
       .addPathSegment("tankoubons")
@@ -467,10 +482,10 @@ class LrrApiClient(
       .addPathSegment("tags")
       .build()
     val body = executeString(Request.Builder().url(url).get().build())
-    json.decodeFromString<TankoubonTagsResponseDto>(body).tags
+    json.decodeFromString<TankoubonTagsResponseDto>(body).tags.asFlexibleString()
   }
 
-  suspend fun getPageStamps(archiveId: String, zeroBasedPage: Int): Result<List<StampAnnotation>> = runCatching {
+  suspend fun getPageStamps(archiveId: String, zeroBasedPage: Int): Result<List<StampAnnotation>> = safeApiCall {
     val url = baseUrlBuilder()
       .addPathSegment("api")
       .addPathSegment("archives")
@@ -501,11 +516,17 @@ class LrrApiClient(
 
   private fun parseApiError(code: Int, body: String): LrrApiException {
     val serverMessage = runCatching {
-      json.parseToJsonElement(body).jsonObject["error"]?.jsonPrimitive?.content
+      val obj = json.parseToJsonElement(body).jsonObject
+      obj["error"]?.jsonPrimitive?.content
+        ?: obj["errors"]?.jsonArray?.firstOrNull()?.jsonObject?.let { err ->
+          val path = err["path"]?.jsonPrimitive?.content.orEmpty()
+          val msg = err["message"]?.jsonPrimitive?.content.orEmpty()
+          if (path.isNotBlank()) "$path: $msg" else msg
+        }
     }.getOrNull()
     val message = when {
-      !serverMessage.isNullOrBlank() -> serverMessage
-      code == 401 -> "鉴权失败（401），请检查 API Key 或服务器密码设置"
+      !serverMessage.isNullOrBlank() -> "HTTP $code: $serverMessage"
+      code == 401 -> "鉴权失败（401），请检查 API Key 或服务器 No-Fun 模式设置"
       code == 403 -> "拒绝访问（403），请检查自定义 Header 或反代权限"
       code == 404 -> "接口或资源不存在（404），请确认 LANraragi 地址和子路径"
       else -> "服务器响应错误（HTTP $code）"

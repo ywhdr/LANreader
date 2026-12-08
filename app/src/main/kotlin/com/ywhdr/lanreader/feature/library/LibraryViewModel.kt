@@ -57,10 +57,9 @@ class LibraryViewModel(
 
   val archives: Flow<PagingData<ArchiveItem>> = combine(
     repository.activeServer,
-    repository.serverInfo,
     _filter,
     refreshNonce,
-  ) { server, _, filterState, _ ->
+  ) { server, filterState, _ ->
     server to filterState
   }.flatMapLatest { (server, filterState) ->
     if (server == null) {

@@ -115,4 +115,34 @@ class CoreLogicUnitTest {
     assertTrue(withoutCoverOffset[1] is PageSpread.Double)
     assertTrue(withoutCoverOffset[2] is PageSpread.Single)
   }
+
+  @Test
+  fun searchResponseDtoHandlesFlexibleTypesAndNulls() {
+    val raw = """
+      {
+        "recordsTotal": "12",
+        "recordsFiltered": 12,
+        "data": [
+          {
+            "arcid": "1234567890",
+            "title": "Flexible Archive",
+            "tags": null,
+            "summary": null,
+            "isnew": 1,
+            "pagecount": "32",
+            "progress": "",
+            "lastreadtime": null
+          }
+        ]
+      }
+    """.trimIndent()
+    val dto = json.decodeFromString<com.ywhdr.lanreader.core.network.SearchResponseDto>(raw)
+    assertEquals(1, dto.data.size)
+    val item = dto.data[0].toDomain()
+    assertEquals("Flexible Archive", item.title)
+    assertEquals("", item.tagsRaw)
+    assertTrue(item.isNew)
+    assertEquals(32, item.pageCount)
+    assertEquals(0, item.progress)
+  }
 }
