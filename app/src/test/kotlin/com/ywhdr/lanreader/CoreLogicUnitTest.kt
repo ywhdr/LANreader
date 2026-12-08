@@ -174,4 +174,29 @@ class CoreLogicUnitTest {
     val stableOnly = com.ywhdr.lanreader.core.update.AppUpdateManager.selectBestRelease(releases, includePrerelease = false)
     assertEquals("v0.1.2", stableOnly?.tagName)
   }
+
+  @Test
+  fun parseAtomFeedAndExpandedAssetsHtml() {
+    val atom = """
+      <feed>
+        <entry>
+          <link rel="alternate" type="text/html" href="https://github.com/ywhdr/LANreader/releases/tag/v0.1.4-debug"/>
+          <title>LANreader v0.1.4 (Debug)</title>
+          <content type="html">&lt;p&gt;Bypass rate limit &amp;amp; improve stability.&lt;/p&gt;</content>
+        </entry>
+      </feed>
+    """.trimIndent()
+    val entries = com.ywhdr.lanreader.core.update.AppUpdateManager.parseAtomReleases(atom)
+    assertEquals(1, entries.size)
+    assertEquals("v0.1.4-debug", entries[0].tagName)
+    assertEquals("0.1.4-debug", entries[0].versionName)
+    assertTrue(entries[0].isPrerelease)
+    assertEquals("Bypass rate limit & improve stability.", entries[0].releaseNotes)
+
+    val html = """<a href="/ywhdr/LANreader/releases/download/v0.1.4-debug/app-debug.apk">LANreader-v0.1.4-debug.apk</a>"""
+    assertEquals(
+      "/ywhdr/LANreader/releases/download/v0.1.4-debug/app-debug.apk",
+      com.ywhdr.lanreader.core.update.AppUpdateManager.extractApkDownloadPath(html),
+    )
+  }
 }

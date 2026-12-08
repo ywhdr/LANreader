@@ -440,9 +440,9 @@ fun SettingsScreen(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-              Text("GitHub Token（私有仓库必填）", style = MaterialTheme.typography.bodyLarge)
+              Text("GitHub Token（可选）", style = MaterialTheme.typography.bodyLarge)
               Text(
-                text = if (prefs.githubUpdateToken.isNotBlank()) "已配置（公开仓库可留空）" else "未配置（仓库为私有需填 PAT）",
+                text = if (prefs.githubUpdateToken.isNotBlank()) "已配置（使用 API 通道）" else "未配置（公开仓库默认免 Token 直连）",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )

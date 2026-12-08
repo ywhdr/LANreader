@@ -277,36 +277,114 @@ class AppUpdateManager(
     token: String,
   ): Result<AppReleaseInfo?> = withContext(Dispatchers.IO) {
     try {
-      val url = "https://api.github.com/repos/$repoOwner/$repoName/releases?per_page=15"
-      val reqBuilder = Request.Builder()
-        .url(url)
-        .header("Accept", "application/vnd.github+json")
-        .header("User-Agent", "LANreader/${BuildConfig.VERSION_NAME}")
-      if (token.isNotBlank()) {
-        reqBuilder.header("Authorization", "Bearer ${token.trim()}")
+      // Public repo without Token: prefer github.com releases.atom + expanded_assets first
+      // to completely avoid api.github.com's strict 60 req/hr shared-IP rate limit.
+      if (token.isBlank()) {
+        val atomResult = fetchLatestFromAtomFeed(includePrerelease)
+        if (atomResult.isSuccess) return@withContext atomResult
       }
 
-      githubClient.newCall(reqBuilder.build()).execute().use { res ->
-        val body = res.body?.string().orEmpty()
-        if (!res.isSuccessful) {
-          val msg = when (res.code) {
-            401 -> "GitHub Token 无效或已过期（401）"
-            403 -> "GitHub API 访问受限或权限不足（403）"
-            404 -> "未找到仓库版本（404）：若仓库为私有，请先在下方填写 GitHub Token"
-            else -> "检查更新失败（HTTP ${res.code}）"
-          }
-          return@withContext Result.failure(IllegalStateException(msg))
-        }
+      val apiResult = fetchLatestFromGitHubApi(includePrerelease, token)
+      if (apiResult.isSuccess) return@withContext apiResult
 
-        val releases = json.decodeFromString<List<GitHubReleaseDto>>(body)
-        val candidate = selectBestRelease(releases, includePrerelease)
-        Result.success(candidate)
-      }
+      // If API failed (e.g. 403/429 rate limit), fall back to Atom feed for public repos
+      val fallbackAtom = fetchLatestFromAtomFeed(includePrerelease)
+      if (fallbackAtom.isSuccess) return@withContext fallbackAtom
+
+      apiResult
     } catch (ce: CancellationException) {
       throw ce
     } catch (t: Throwable) {
       Result.failure(t)
     }
+  }
+
+  private fun fetchLatestFromGitHubApi(
+    includePrerelease: Boolean,
+    token: String,
+  ): Result<AppReleaseInfo?> {
+    val url = "https://api.github.com/repos/$repoOwner/$repoName/releases?per_page=15"
+    val reqBuilder = Request.Builder()
+      .url(url)
+      .header("Accept", "application/vnd.github+json")
+      .header("User-Agent", "LANreader/${BuildConfig.VERSION_NAME}")
+    if (token.isNotBlank()) {
+      reqBuilder.header("Authorization", "Bearer ${token.trim()}")
+    }
+
+    return githubClient.newCall(reqBuilder.build()).execute().use { res ->
+      val body = res.body?.string().orEmpty()
+      if (!res.isSuccessful) {
+        val msg = when (res.code) {
+          401 -> "GitHub Token 无效或已过期（401）"
+          403, 429 -> "GitHub API 达到限流上限（HTTP ${res.code}，共用代理 IP 常见）"
+          404 -> "未找到仓库版本（404）"
+          else -> "检查更新失败（HTTP ${res.code}）"
+        }
+        return@use Result.failure(IllegalStateException(msg))
+      }
+
+      val releases = json.decodeFromString<List<GitHubReleaseDto>>(body)
+      Result.success(selectBestRelease(releases, includePrerelease))
+    }
+  }
+
+  private fun fetchLatestFromAtomFeed(includePrerelease: Boolean): Result<AppReleaseInfo?> {
+    val feedUrl = "https://github.com/$repoOwner/$repoName/releases.atom"
+    val req = Request.Builder()
+      .url(feedUrl)
+      .header("Accept", "application/atom+xml, application/xml, text/xml")
+      .header("User-Agent", "LANreader/${BuildConfig.VERSION_NAME}")
+      .build()
+
+    val entries = githubClient.newCall(req).execute().use { res ->
+      val xml = res.body?.string().orEmpty()
+      if (!res.isSuccessful) {
+        return Result.failure(IllegalStateException("无法获取发布列表（HTTP ${res.code}）"))
+      }
+      parseAtomReleases(xml)
+    }
+
+    val bestEntry = entries
+      .filter { includePrerelease || !it.isPrerelease }
+      .maxWithOrNull { a, b ->
+        val cmp = SemVer.parse(a.versionName).compareTo(SemVer.parse(b.versionName))
+        if (cmp != 0) cmp else a.isPrerelease.compareTo(b.isPrerelease) * -1
+      } ?: return Result.success(null)
+
+    val assetsUrl = "https://github.com/$repoOwner/$repoName/releases/expanded_assets/${bestEntry.tagName}"
+    val assetsReq = Request.Builder()
+      .url(assetsUrl)
+      .header("User-Agent", "LANreader/${BuildConfig.VERSION_NAME}")
+      .build()
+
+    val apkPath = githubClient.newCall(assetsReq).execute().use { res ->
+      val html = res.body?.string().orEmpty()
+      if (!res.isSuccessful) return Result.failure(IllegalStateException("无法获取安装包链接（HTTP ${res.code}）"))
+      extractApkDownloadPath(html)
+    } ?: return Result.success(null)
+
+    val fullDownloadUrl = if (apkPath.startsWith("http://") || apkPath.startsWith("https://")) {
+      apkPath
+    } else {
+      "https://github.com$apkPath"
+    }
+    val apkName = fullDownloadUrl.substringAfterLast('/').ifBlank { "LANreader-${bestEntry.tagName}.apk" }
+
+    return Result.success(
+      AppReleaseInfo(
+        tagName = bestEntry.tagName,
+        versionName = bestEntry.versionName,
+        title = bestEntry.title,
+        releaseNotes = bestEntry.releaseNotes,
+        isPrerelease = bestEntry.isPrerelease,
+        htmlUrl = bestEntry.htmlUrl,
+        assetName = apkName,
+        assetSizeBytes = 0L,
+        assetApiUrl = "",
+        browserDownloadUrl = fullDownloadUrl,
+      )
+    )
   }
 
   companion object {
@@ -362,5 +440,60 @@ class AppUpdateManager(
       val mb = bytes / (1024.0 * 1024.0)
       return if (mb >= 1.0) String.format("%.1f MB", mb) else String.format("%.0f KB", bytes / 1024.0)
     }
+
+    internal data class AtomReleaseEntry(
+      val tagName: String,
+      val versionName: String,
+      val title: String,
+      val releaseNotes: String,
+      val htmlUrl: String,
+      val isPrerelease: Boolean,
+    )
+
+    internal fun parseAtomReleases(xml: String): List<AtomReleaseEntry> {
+      val entryRegex = Regex("""<entry>([\s\S]*?)</entry>""")
+      val linkRegex = Regex("""<link[^>]*href="([^"]*/releases/tag/([^"]+))"""")
+      val titleRegex = Regex("""<title[^>]*>([\s\S]*?)</title>""")
+      val contentRegex = Regex("""<content[^>]*>([\s\S]*?)</content>""")
+
+      return entryRegex.findAll(xml).mapNotNull { match ->
+        val block = match.groupValues[1]
+        val linkMatch = linkRegex.find(block) ?: return@mapNotNull null
+        val htmlUrl = linkMatch.groupValues[1]
+        val tagName = linkMatch.groupValues[2].trim()
+        val title = unescapeXml(titleRegex.find(block)?.groupValues?.get(1)?.trim().orEmpty())
+          .ifBlank { tagName }
+        val rawContent = unescapeXml(contentRegex.find(block)?.groupValues?.get(1)?.trim().orEmpty())
+        val plainNotes = unescapeXml(
+          rawContent
+            .replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("""</p>""", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("""<[^>]+>"""), "")
+            .trim()
+        )
+
+        AtomReleaseEntry(
+          tagName = tagName,
+          versionName = normalizeVersion(tagName),
+          title = title,
+          releaseNotes = plainNotes,
+          htmlUrl = htmlUrl,
+          isPrerelease = tagName.contains('-'),
+        )
+      }.toList()
+    }
+
+    internal fun extractApkDownloadPath(html: String): String? {
+      val apkRegex = Regex("""href="([^"]*/releases/download/[^"]+\.apk)"""", RegexOption.IGNORE_CASE)
+      return apkRegex.find(html)?.groupValues?.get(1)
+    }
+
+    private fun unescapeXml(text: String): String = text
+      .replace("&lt;", "<")
+      .replace("&gt;", ">")
+      .replace("&quot;", "\"")
+      .replace("&#39;", "'")
+      .replace("&apos;", "'")
+      .replace("&amp;", "&")
   }
 }
