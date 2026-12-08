@@ -1,0 +1,118 @@
+package com.ywhdr.lanreader
+
+import com.ywhdr.lanreader.core.model.ArchiveItem
+import com.ywhdr.lanreader.core.model.SemVer
+import com.ywhdr.lanreader.core.model.ServerInfo
+import com.ywhdr.lanreader.core.network.ArchiveDto
+import com.ywhdr.lanreader.core.network.ServerInfoDto
+import com.ywhdr.lanreader.core.network.normalizeBaseUrl
+import com.ywhdr.lanreader.feature.reader.PageSpread
+import com.ywhdr.lanreader.feature.reader.ReaderPage
+import com.ywhdr.lanreader.feature.reader.ReaderViewModel
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CoreLogicUnitTest {
+
+  private val json = Json {
+    ignoreUnknownKeys = true
+    isLenient = true
+    coerceInputValues = true
+    explicitNulls = false
+  }
+
+  @Test
+  fun parseTagsGroupsByNamespace() {
+    val parsed = ArchiveItem.parseTags("artist:foo, female:glasses, language:chinese, webtoon, date_added:1700000000")
+    assertEquals(listOf("foo"), parsed["artist"])
+    assertEquals(listOf("glasses"), parsed["female"])
+    assertEquals(listOf("chinese"), parsed["language"])
+    assertEquals(listOf("webtoon"), parsed[""])
+    assertEquals(listOf("1700000000"), parsed["date_added"])
+  }
+
+  @Test
+  fun flexibleServerInfoParsesBothLegacyIntsAndModernBooleans() {
+    val legacyJson = """
+      {
+        "name": "Home LRR",
+        "version": "0.9.10",
+        "has_password": 1,
+        "nofun_mode": 0,
+        "server_tracks_progress": 1,
+        "archives_per_page": 50
+      }
+    """.trimIndent()
+    val legacyInfo: ServerInfo = json.decodeFromString<ServerInfoDto>(legacyJson).toDomain()
+    assertTrue(legacyInfo.hasPassword)
+    assertFalse(legacyInfo.noFunMode)
+    assertTrue(legacyInfo.serverTracksProgress)
+    assertEquals(SemVer(0, 9, 10), legacyInfo.parsedVersion)
+
+    val modernJson = """
+      {
+        "name": "Atomica",
+        "version": "0.9.81",
+        "has_password": true,
+        "nofun_mode": true,
+        "server_tracks_progress": true,
+        "authenticated_progress": false,
+        "archives_per_page": 100
+      }
+    """.trimIndent()
+    val modernInfo: ServerInfo = json.decodeFromString<ServerInfoDto>(modernJson).toDomain()
+    assertTrue(modernInfo.hasPassword)
+    assertTrue(modernInfo.noFunMode)
+    assertTrue(modernInfo.isAtLeast(0, 9, 30))
+    assertEquals(100, modernInfo.archivesPerPage)
+  }
+
+  @Test
+  fun archiveDtoConvertsOneBasedProgressAndTocToZeroBased() {
+    val raw = """
+      {
+        "arcid": "abcdef0123456789",
+        "title": "Sample Manga",
+        "tags": "webtoon, artist:test",
+        "isnew": "true",
+        "pagecount": 20,
+        "progress": 5,
+        "toc": [{"name": "Chapter 1", "page": 1}, {"name": "Chapter 2", "page": 10}]
+      }
+    """.trimIndent()
+    val item = json.decodeFromString<ArchiveDto>(raw).toDomain()
+    assertEquals(4, item.progress)
+    assertTrue(item.isNew)
+    assertTrue(item.isWebtoon)
+    assertEquals(0, item.toc[0].page)
+    assertEquals(9, item.toc[1].page)
+  }
+
+  @Test
+  fun normalizeBaseUrlAddsDefaultSchemeAndTrimsTrailingSlash() {
+    assertEquals("http://example.local:3000", normalizeBaseUrl("example.local:3000/"))
+    assertEquals("https://nas.example.com/lrr", normalizeBaseUrl("https://nas.example.com/lrr///"))
+  }
+
+  @Test
+  fun dualPageSpreadBuilderRespectsCoverOffset() {
+    val pages = (0 until 5).map { idx ->
+      ReaderPage(idx, "arc1", idx, "http://example.local/page/$idx", null)
+    }
+
+    val withCoverOffset = ReaderViewModel.buildSpreads(pages, offsetCover = true)
+    assertEquals(3, withCoverOffset.size)
+    assertTrue(withCoverOffset[0] is PageSpread.Single)
+    assertTrue(withCoverOffset[1] is PageSpread.Double)
+    assertTrue(withCoverOffset[2] is PageSpread.Double)
+
+    val withoutCoverOffset = ReaderViewModel.buildSpreads(pages, offsetCover = false)
+    assertEquals(3, withoutCoverOffset.size)
+    assertTrue(withoutCoverOffset[0] is PageSpread.Double)
+    assertTrue(withoutCoverOffset[1] is PageSpread.Double)
+    assertTrue(withoutCoverOffset[2] is PageSpread.Single)
+  }
+}

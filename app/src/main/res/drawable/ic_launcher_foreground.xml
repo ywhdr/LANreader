@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimalist open manga book icon centered in 108dp adaptive safe zone -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,39.5 C48.2,35.6 40.4,34.4 33,36.2 C31.2,36.6 30,38.2 30,40 L30,68.5 C30,70.7 32.1,72.3 34.2,71.7 C40.8,69.8 48,70.9 53,74.2 L53,39.5 Z" />
+    <path
+        android:fillColor="#E3E8FF"
+        android:pathData="M55,39.5 C60.8,35.6 68.6,34.4 76,36.2 C77.8,36.6 79,38.2 79,40 L79,68.5 C79,70.7 76.9,72.3 74.8,71.7 C68.2,69.8 61,70.9 56,74.2 L56,39.5 Z" />
+    <!-- Bookmark ribbon accent -->
+    <path
+        android:fillColor="#FFD54F"
+        android:pathData="M64,35.2 L71,35.2 L71,52 L67.5,48.8 L64,52 Z" />
+</vector>
