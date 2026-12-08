@@ -9,6 +9,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -22,6 +24,9 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import com.ywhdr.lanreader.core.AppContainer
+import com.ywhdr.lanreader.core.model.AppPreferences
+import com.ywhdr.lanreader.core.ui.AppUpdateDialog
+import kotlinx.coroutines.flow.first
 import com.ywhdr.lanreader.feature.bookmarks.BookmarksScreen
 import com.ywhdr.lanreader.feature.bookmarks.BookmarksViewModel
 import com.ywhdr.lanreader.feature.detail.DetailScreen
@@ -61,8 +66,22 @@ fun MainNavigation(container: AppContainer) {
     factory = simpleFactory { SearchViewModel(container.repository) }
   )
   val settingsVm: SettingsViewModel = viewModel(
-    factory = simpleFactory { SettingsViewModel(container.repository) }
+    factory = simpleFactory { SettingsViewModel(container.repository, container.appUpdateManager) }
   )
+
+  val prefs by container.preferencesRepository.appPreferences.collectAsState(initial = AppPreferences())
+  val updateState by container.appUpdateManager.state.collectAsState()
+
+  LaunchedEffect(Unit) {
+    val initialPrefs = container.preferencesRepository.appPreferences.first()
+    if (initialPrefs.autoCheckUpdates) {
+      container.appUpdateManager.checkForUpdate(
+        includePrerelease = initialPrefs.includePrereleaseUpdates,
+        githubToken = initialPrefs.githubUpdateToken,
+        silentIfUpToDate = true,
+      )
+    }
+  }
 
   NavDisplay(
     backStack = backStack,
@@ -170,6 +189,17 @@ fun MainNavigation(container: AppContainer) {
         )
       }
     },
+  )
+
+  AppUpdateDialog(
+    state = updateState,
+    onDownload = { rel ->
+      container.appUpdateManager.startDownloadAndInstall(rel, prefs.githubUpdateToken)
+    },
+    onCancelDownload = { container.appUpdateManager.cancelDownload() },
+    onInstall = { rel, file -> container.appUpdateManager.triggerInstall(rel, file) },
+    onOpenInstallPermission = { container.appUpdateManager.openUnknownSourcesSettings() },
+    onDismiss = { container.appUpdateManager.dismiss() },
   )
 }
 

@@ -11,16 +11,22 @@ import com.ywhdr.lanreader.core.model.ReadingMode
 import com.ywhdr.lanreader.core.model.ServerInfo
 import com.ywhdr.lanreader.core.model.ServerProfile
 import com.ywhdr.lanreader.core.model.ThemeMode
+import com.ywhdr.lanreader.core.update.AppUpdateManager
+import com.ywhdr.lanreader.core.update.UpdateState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class SettingsViewModel(
   val repository: LrrRepository,
+  val updateManager: AppUpdateManager,
 ) : ViewModel() {
+
+  val updateState: StateFlow<UpdateState> = updateManager.state
 
   private val _testResult = MutableStateFlow<Result<ServerInfo>?>(null)
   val testResult: StateFlow<Result<ServerInfo>?> = _testResult.asStateFlow()
@@ -84,6 +90,23 @@ class SettingsViewModel(
   fun setKeepScreenOn(enabled: Boolean) = updatePreferences { it.copy(keepScreenOn = enabled) }
   fun setVolumeKeyNavigation(enabled: Boolean) = updatePreferences { it.copy(volumeKeyNavigation = enabled) }
   fun setShowStamps(enabled: Boolean) = updatePreferences { it.copy(showStamps = enabled) }
+  fun setAutoCheckUpdates(enabled: Boolean) = updatePreferences { it.copy(autoCheckUpdates = enabled) }
+  fun setIncludePrereleaseUpdates(enabled: Boolean) = updatePreferences { it.copy(includePrereleaseUpdates = enabled) }
+  fun setGithubUpdateToken(token: String) {
+    updatePreferences { it.copy(githubUpdateToken = token.trim()) }
+    _message.value = if (token.isBlank()) "已清除 GitHub Token" else "已保存 GitHub Token"
+  }
+
+  fun checkForUpdates() {
+    viewModelScope.launch {
+      val prefs = repository.preferencesRepository.appPreferences.first()
+      updateManager.checkForUpdate(
+        includePrerelease = prefs.includePrereleaseUpdates,
+        githubToken = prefs.githubUpdateToken,
+        silentIfUpToDate = false,
+      )
+    }
+  }
 
   fun refreshTagCache() {
     viewModelScope.launch {

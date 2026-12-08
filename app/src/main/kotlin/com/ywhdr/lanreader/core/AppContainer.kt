@@ -8,6 +8,7 @@ import com.ywhdr.lanreader.core.model.ServerProfile
 import com.ywhdr.lanreader.core.network.LrrApiClient
 import com.ywhdr.lanreader.core.network.ServerAuthInterceptor
 import com.ywhdr.lanreader.core.network.Thumbnail202Interceptor
+import com.ywhdr.lanreader.core.update.AppUpdateManager
 import kotlinx.serialization.json.Json
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -56,5 +57,10 @@ class AppContainer(context: Context) {
     preferencesRepository = preferencesRepository,
     localCacheRepository = localCacheRepository,
     onActiveProfileUpdated = { profile -> activeProfileRef.set(profile) },
+  )
+
+  val appUpdateManager = AppUpdateManager(
+    context = appContext,
+    json = json,
   )
 }

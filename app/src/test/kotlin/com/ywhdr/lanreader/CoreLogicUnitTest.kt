@@ -145,4 +145,33 @@ class CoreLogicUnitTest {
     assertEquals(32, item.pageCount)
     assertEquals(0, item.progress)
   }
+
+  @Test
+  fun appUpdateVersionComparisonAndReleaseSelection() {
+    assertTrue(com.ywhdr.lanreader.core.update.AppUpdateManager.isNewerVersion("v0.1.3-debug", "0.1.2"))
+    assertFalse(com.ywhdr.lanreader.core.update.AppUpdateManager.isNewerVersion("v0.1.3-debug", "0.1.3"))
+    assertTrue(com.ywhdr.lanreader.core.update.AppUpdateManager.isNewerVersion("v0.1.3", "0.1.3-debug"))
+    assertFalse(com.ywhdr.lanreader.core.update.AppUpdateManager.isNewerVersion("v0.1.1-debug", "0.1.2"))
+
+    val releases = listOf(
+      com.ywhdr.lanreader.core.update.GitHubReleaseDto(
+        tagName = "v0.1.4-debug",
+        name = "Pre 0.1.4",
+        prerelease = true,
+        assets = listOf(com.ywhdr.lanreader.core.update.GitHubAssetDto(1, "LANreader-v0.1.4-debug.apk", 1000, "api1", "url1")),
+      ),
+      com.ywhdr.lanreader.core.update.GitHubReleaseDto(
+        tagName = "v0.1.2",
+        name = "Stable 0.1.2",
+        prerelease = false,
+        assets = listOf(com.ywhdr.lanreader.core.update.GitHubAssetDto(2, "LANreader-v0.1.2.apk", 1000, "api2", "url2")),
+      ),
+    )
+
+    val withPre = com.ywhdr.lanreader.core.update.AppUpdateManager.selectBestRelease(releases, includePrerelease = true)
+    assertEquals("v0.1.4-debug", withPre?.tagName)
+
+    val stableOnly = com.ywhdr.lanreader.core.update.AppUpdateManager.selectBestRelease(releases, includePrerelease = false)
+    assertEquals("v0.1.2", stableOnly?.tagName)
+  }
 }

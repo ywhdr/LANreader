@@ -71,6 +71,7 @@ import com.ywhdr.lanreader.core.model.ReadingMode
 import com.ywhdr.lanreader.core.model.ServerInfo
 import com.ywhdr.lanreader.core.model.ServerProfile
 import com.ywhdr.lanreader.core.model.ThemeMode
+import com.ywhdr.lanreader.core.update.UpdateState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,6 +86,7 @@ fun SettingsScreen(
   val prefs by viewModel.repository.preferencesRepository.appPreferences.collectAsState(initial = AppPreferences())
   val cachedTags by viewModel.repository.localCacheRepository.tagSuggestions.collectAsState()
   val isRefreshingTags by viewModel.isRefreshingTags.collectAsState()
+  val updateState by viewModel.updateState.collectAsState()
   val testResult by viewModel.testResult.collectAsState()
   val isTesting by viewModel.isTesting.collectAsState()
   val message by viewModel.message.collectAsState()
@@ -92,6 +94,7 @@ fun SettingsScreen(
   val snackbarHostState = remember { SnackbarHostState() }
   var editingServer by remember { mutableStateOf<ServerProfile?>(null) }
   var showEditorDialog by remember { mutableStateOf(false) }
+  var showTokenDialog by remember { mutableStateOf(false) }
 
   LaunchedEffect(message) {
     message?.let {
@@ -375,6 +378,82 @@ fun SettingsScreen(
         }
       }
 
+      // Section 5: In-App Update
+      item(key = "app_update") {
+        SettingsCard(title = "应用更新") {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+              Text("当前版本 v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyLarge)
+              val statusText = when (val st = updateState) {
+                UpdateState.Idle -> "来源：GitHub Releases (ywhdr/LANreader)"
+                UpdateState.Checking -> "正在检查新版本…"
+                is UpdateState.UpToDate -> "已是最新版本（v${st.currentVersion}）"
+                is UpdateState.Available -> "发现新版本：${st.release.tagName}"
+                is UpdateState.Downloading -> "正在下载 ${st.release.tagName} (${(st.progress * 100).toInt()}%)"
+                is UpdateState.ReadyToInstall -> "${st.release.tagName} 已下载，等待安装"
+                is UpdateState.PermissionRequired -> "等待授予安装未知应用权限"
+                is UpdateState.Error -> st.message
+              }
+              Text(
+                text = statusText,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (updateState is UpdateState.Error) {
+                  MaterialTheme.colorScheme.error
+                } else {
+                  MaterialTheme.colorScheme.onSurfaceVariant
+                },
+              )
+            }
+            FilledTonalButton(
+              onClick = viewModel::checkForUpdates,
+              enabled = updateState !is UpdateState.Checking && updateState !is UpdateState.Downloading,
+            ) {
+              if (updateState is UpdateState.Checking) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+              } else {
+                Text("检查更新")
+              }
+            }
+          }
+
+          HorizontalDivider()
+
+          SettingsSwitchRow(
+            title = "启动时自动检查更新",
+            checked = prefs.autoCheckUpdates,
+            onCheckedChange = viewModel::setAutoCheckUpdates,
+          )
+          SettingsSwitchRow(
+            title = "接收预览/测试版 (Pre-release)",
+            subtitle = "包含 debug / alpha / beta 版本更新",
+            checked = prefs.includePrereleaseUpdates,
+            onCheckedChange = viewModel::setIncludePrereleaseUpdates,
+          )
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+              Text("GitHub Token（私有仓库必填）", style = MaterialTheme.typography.bodyLarge)
+              Text(
+                text = if (prefs.githubUpdateToken.isNotBlank()) "已配置（公开仓库可留空）" else "未配置（仓库为私有需填 PAT）",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            OutlinedButton(onClick = { showTokenDialog = true }) {
+              Text(if (prefs.githubUpdateToken.isNotBlank()) "修改" else "配置")
+            }
+          }
+        }
+      }
+
       item(key = "about") {
         Text(
           text = "LANreader v${BuildConfig.VERSION_NAME} · 纯净在线 LANraragi 客户端",
@@ -384,6 +463,17 @@ fun SettingsScreen(
         )
       }
     }
+  }
+
+  if (showTokenDialog) {
+    GithubTokenDialog(
+      initialToken = prefs.githubUpdateToken,
+      onSave = { token ->
+        viewModel.setGithubUpdateToken(token)
+        showTokenDialog = false
+      },
+      onDismiss = { showTokenDialog = false },
+    )
   }
 
   if (showEditorDialog) {
@@ -593,6 +683,45 @@ private fun ServerEditorDialog(
         onClick = { onSave(buildProfile()) },
         enabled = baseUrl.isNotBlank(),
       ) {
+        Text("保存")
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) { Text("取消") }
+    },
+  )
+}
+
+@Composable
+private fun GithubTokenDialog(
+  initialToken: String,
+  onSave: (String) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  var token by remember { mutableStateOf(initialToken) }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("配置 GitHub Token") },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+          "当 ywhdr/LANreader 为 Private 私有仓库时，需要填入具只读 Contents 权限的 Fine-grained PAT（或经典 repo Token）才能拉取 Release 与下载 APK；仓库公开后可留空。",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedTextField(
+          value = token,
+          onValueChange = { token = it },
+          label = { Text("Personal Access Token") },
+          singleLine = true,
+          visualTransformation = PasswordVisualTransformation(),
+          modifier = Modifier.fillMaxWidth(),
+        )
+      }
+    },
+    confirmButton = {
+      Button(onClick = { onSave(token) }) {
         Text("保存")
       }
     },

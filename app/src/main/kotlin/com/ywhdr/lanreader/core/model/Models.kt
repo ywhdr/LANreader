@@ -240,6 +240,9 @@ data class AppPreferences(
   val volumeKeyNavigation: Boolean = false,
   val preloadAheadCount: Int = 3,
   val showStamps: Boolean = true,
+  val autoCheckUpdates: Boolean = true,
+  val includePrereleaseUpdates: Boolean = true,
+  val githubUpdateToken: String = "",
 )
 
 data class SearchFilterState(
