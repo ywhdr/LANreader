@@ -56,15 +56,19 @@ class LrrApiException(
 ) : IOException(message)
 
 /**
- * Like [runCatching], but never swallows coroutine [CancellationException].
+ * Runs every API call (HTTP execution, response body streaming, and JSON decoding)
+ * on [Dispatchers.IO] while never swallowing coroutine [CancellationException].
  */
-private inline fun <T> safeApiCall(block: () -> T): Result<T> = try {
-  Result.success(block())
-} catch (ce: CancellationException) {
-  throw ce
-} catch (t: Throwable) {
-  Result.failure(t)
-}
+private suspend inline fun <T> safeApiCall(crossinline block: suspend () -> T): Result<T> =
+  withContext(Dispatchers.IO) {
+    try {
+      Result.success(block())
+    } catch (ce: CancellationException) {
+      throw ce
+    } catch (t: Throwable) {
+      Result.failure(t)
+    }
+  }
 
 class LrrApiClient(
   val okHttpClient: OkHttpClient,
@@ -499,9 +503,9 @@ class LrrApiClient(
 
   private fun emptyRequestBody(): RequestBody = ByteArray(0).toRequestBody(null, 0, 0)
 
-  private suspend fun executeString(request: Request): String {
+  private suspend fun executeString(request: Request): String = withContext(Dispatchers.IO) {
     val response = executeRaw(request)
-    return response.use { res ->
+    response.use { res ->
       val body = res.body?.string().orEmpty()
       if (!res.isSuccessful) {
         throw parseApiError(res.code, body)
