@@ -10,14 +10,15 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -66,6 +67,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -76,19 +78,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import coil3.size.Dimension
+import coil3.size.Precision
+import coil3.size.Size
 import com.ywhdr.lanreader.core.model.ReaderBackground
 import com.ywhdr.lanreader.core.model.ReadingMode
 import com.ywhdr.lanreader.core.model.StampAnnotation
@@ -134,6 +144,7 @@ fun ReaderScreen(
   var showTocSheet by remember { mutableStateOf(false) }
   var activeStamp by remember { mutableStateOf<StampAnnotation?>(null) }
   var jumpToPageCallback by remember { mutableStateOf<(Int) -> Unit>({}) }
+  var viewportSize by remember { mutableStateOf(IntSize.Zero) }
 
   val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
   val useDualPage = isLandscape && uiState.dualPageLandscape && uiState.readingMode != ReadingMode.Webtoon
@@ -185,16 +196,17 @@ fun ReaderScreen(
   }
 
   // Preload neighboring pages whenever currentPage changes
-  LaunchedEffect(uiState.currentPage, uiState.pages.size) {
+  LaunchedEffect(uiState.currentPage, uiState.pages.size, viewportSize) {
     if (uiState.pages.isNotEmpty()) {
-      viewModel.preloadAround(uiState.currentPage, context)
+      viewModel.preloadAround(uiState.currentPage, context, viewportSize.width, viewportSize.height)
     }
   }
 
   Box(
     modifier = modifier
       .fillMaxSize()
-      .background(bgColor),
+      .background(bgColor)
+      .onSizeChanged { viewportSize = it },
   ) {
     when {
       uiState.isLoading -> {
@@ -229,7 +241,7 @@ fun ReaderScreen(
 
         if (uiState.readingMode == ReadingMode.Webtoon) {
           val listState = rememberLazyListState(initialFirstVisibleItemIndex = uiState.currentPage)
-          val zoomState = rememberZoomableState()
+          val pageRatios = remember(viewModel.archiveId) { mutableStateMapOf<Int, Float>() }
 
           LaunchedEffect(listState) {
             snapshotFlow { listState.firstVisibleItemIndex }
@@ -255,17 +267,46 @@ fun ReaderScreen(
             state = listState,
             modifier = Modifier
               .fillMaxSize()
-              .zoomable(
-                state = zoomState,
-                onClick = { showControls = !showControls },
-              ),
+              .pointerInput(Unit) {
+                detectTapGestures(onTap = { showControls = !showControls })
+              },
           ) {
-            items(pages, key = { it.globalIndex }) { page ->
+            items(
+              items = pages,
+              key = { it.globalIndex },
+              contentType = { "webtoon_page" },
+            ) { page ->
+              val knownRatio = pageRatios[page.globalIndex]
+              val targetWidthPx = viewportSize.width.coerceAtLeast(720)
+              val req = remember(page.imageUrl, targetWidthPx) {
+                ImageRequest.Builder(context)
+                  .data(page.imageUrl)
+                  .size(Size(Dimension.Pixels(targetWidthPx), Dimension.Undefined))
+                  .precision(Precision.INEXACT)
+                  .crossfade(false)
+                  .build()
+              }
+              val itemModifier = if (knownRatio != null && knownRatio > 0.05f) {
+                Modifier
+                  .fillMaxWidth()
+                  .aspectRatio(knownRatio)
+              } else {
+                Modifier
+                  .fillMaxWidth()
+                  .defaultMinSize(minHeight = 420.dp)
+              }
               AsyncImage(
-                model = page.imageUrl,
+                model = req,
                 contentDescription = "第 ${page.globalIndex + 1} 页",
                 contentScale = ContentScale.FillWidth,
-                modifier = Modifier.fillMaxWidth(),
+                onSuccess = { success ->
+                  val w = success.result.image.width
+                  val h = success.result.image.height
+                  if (w > 0 && h > 0) {
+                    pageRatios[page.globalIndex] = w.toFloat() / h.toFloat()
+                  }
+                },
+                modifier = itemModifier,
               )
             }
           }
@@ -305,6 +346,7 @@ fun ReaderScreen(
             } else false
           }
 
+          val widthPx = viewportSize.width.toFloat().coerceAtLeast(1f)
           HorizontalPager(
             state = pagerState,
             reverseLayout = isRtl,
@@ -313,64 +355,61 @@ fun ReaderScreen(
             modifier = Modifier.fillMaxSize(),
           ) { spreadIdx ->
             val spread = spreads[spreadIdx]
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-              val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-              val zoomState = rememberZoomableState()
-              Row(
-                modifier = Modifier
-                  .fillMaxSize()
-                  .zoomable(
-                    state = zoomState,
-                    onClick = { offset ->
-                      handleTapZone(
-                        xFraction = offset.x / widthPx,
-                        isRtl = isRtl,
-                        onPrev = { stepPrevCallback() },
-                        onNext = { stepNextCallback() },
-                        onCenter = { showControls = !showControls },
-                      )
-                    },
-                  ),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                when (spread) {
-                  is PageSpread.Single -> {
-                    AsyncImage(
-                      model = spread.page.imageUrl,
-                      contentDescription = "第 ${spread.page.globalIndex + 1} 页",
-                      contentScale = ContentScale.Fit,
-                      modifier = Modifier.fillMaxSize(),
+            val zoomState = rememberZoomableState()
+            Row(
+              modifier = Modifier
+                .fillMaxSize()
+                .zoomable(
+                  state = zoomState,
+                  onClick = { offset ->
+                    handleTapZone(
+                      xFraction = offset.x / widthPx,
+                      isRtl = isRtl,
+                      onPrev = { stepPrevCallback() },
+                      onNext = { stepNextCallback() },
+                      onCenter = { showControls = !showControls },
                     )
-                  }
-                  is PageSpread.Double -> {
-                    val leftPage = if (isRtl) spread.second else spread.first
-                    val rightPage = if (isRtl) spread.first else spread.second
-                    AsyncImage(
-                      model = leftPage.imageUrl,
-                      contentDescription = "第 ${leftPage.globalIndex + 1} 页",
-                      contentScale = ContentScale.Fit,
-                      alignment = Alignment.CenterEnd,
-                      modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    )
-                    AsyncImage(
-                      model = rightPage.imageUrl,
-                      contentDescription = "第 ${rightPage.globalIndex + 1} 页",
-                      contentScale = ContentScale.Fit,
-                      alignment = Alignment.CenterStart,
-                      modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    )
-                  }
+                  },
+                ),
+              horizontalArrangement = Arrangement.Center,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              when (spread) {
+                is PageSpread.Single -> {
+                  AsyncImage(
+                    model = spread.page.imageUrl,
+                    contentDescription = "第 ${spread.page.globalIndex + 1} 页",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                  )
+                }
+                is PageSpread.Double -> {
+                  val leftPage = if (isRtl) spread.second else spread.first
+                  val rightPage = if (isRtl) spread.first else spread.second
+                  AsyncImage(
+                    model = leftPage.imageUrl,
+                    contentDescription = "第 ${leftPage.globalIndex + 1} 页",
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.CenterEnd,
+                    modifier = Modifier
+                      .weight(1f)
+                      .fillMaxHeight(),
+                  )
+                  AsyncImage(
+                    model = rightPage.imageUrl,
+                    contentDescription = "第 ${rightPage.globalIndex + 1} 页",
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.CenterStart,
+                    modifier = Modifier
+                      .weight(1f)
+                      .fillMaxHeight(),
+                  )
                 }
               }
             }
           }
         } else {
-          // Single-page subsampling zoomable HorizontalPager
+          // Single-page subsampling zoomable HorizontalPager (zero BoxWithConstraints subcomposition per page)
           val pagerState = rememberPagerState(initialPage = uiState.currentPage.coerceIn(0, pages.lastIndex)) { pages.size }
 
           LaunchedEffect(pagerState) {
@@ -395,6 +434,7 @@ fun ReaderScreen(
             } else false
           }
 
+          val widthPx = viewportSize.width.toFloat().coerceAtLeast(1f)
           HorizontalPager(
             state = pagerState,
             reverseLayout = isRtl,
@@ -403,54 +443,57 @@ fun ReaderScreen(
             modifier = Modifier.fillMaxSize(),
           ) { pageIdx ->
             val page = pages[pageIdx]
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-              val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-              val zoomableImageState = rememberZoomableImageState()
-              ZoomableAsyncImage(
-                model = page.imageUrl,
-                contentDescription = "第 ${pageIdx + 1} 页",
-                state = zoomableImageState,
-                contentScale = ContentScale.Fit,
-                onClick = { offset ->
-                  handleTapZone(
-                    xFraction = offset.x / widthPx,
-                    isRtl = isRtl,
-                    onPrev = { stepPrevCallback() },
-                    onNext = { stepNextCallback() },
-                    onCenter = { showControls = !showControls },
-                  )
-                },
-                modifier = Modifier.fillMaxSize(),
-              )
+            val zoomableImageState = rememberZoomableImageState()
+            val req = remember(page.imageUrl) {
+              ImageRequest.Builder(context)
+                .data(page.imageUrl)
+                .crossfade(false)
+                .build()
+            }
+            ZoomableAsyncImage(
+              model = req,
+              contentDescription = "第 ${pageIdx + 1} 页",
+              state = zoomableImageState,
+              contentScale = ContentScale.Fit,
+              onClick = { offset ->
+                handleTapZone(
+                  xFraction = offset.x / widthPx,
+                  isRtl = isRtl,
+                  onPrev = { stepPrevCallback() },
+                  onNext = { stepNextCallback() },
+                  onCenter = { showControls = !showControls },
+                )
+              },
+              modifier = Modifier.fillMaxSize(),
+            )
+          }
 
-              // Optional LANraragi 0.9.8+ Stamp annotation pins on current page
-              if (uiState.showStamps && pageIdx == uiState.currentPage && uiState.currentStamps.isNotEmpty()) {
-                val maxW = constraints.maxWidth
-                val maxH = constraints.maxHeight
-                for (stamp in uiState.currentStamps) {
-                  Surface(
-                    onClick = { activeStamp = stamp },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
-                    shadowElevation = 4.dp,
-                    modifier = Modifier
-                      .offset {
-                        IntOffset(
-                          x = ((stamp.xPercent / 100f) * maxW).roundToInt() - 28,
-                          y = ((stamp.yPercent / 100f) * maxH).roundToInt() - 28,
-                        )
-                      }
-                      .size(28.dp),
-                  ) {
-                    Box(contentAlignment = Alignment.Center) {
-                      Icon(
-                        Icons.AutoMirrored.Rounded.Comment,
-                        contentDescription = "批注",
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(16.dp),
-                      )
-                    }
+          // Stamps overlay rendered outside HorizontalPager so page flips don't recompose pager items
+          if (uiState.showStamps && uiState.currentStamps.isNotEmpty() && viewportSize.width > 0 && viewportSize.height > 0) {
+            val maxW = viewportSize.width
+            val maxH = viewportSize.height
+            for (stamp in uiState.currentStamps) {
+              Surface(
+                onClick = { activeStamp = stamp },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                  .offset {
+                    IntOffset(
+                      x = ((stamp.xPercent / 100f) * maxW).roundToInt() - 28,
+                      y = ((stamp.yPercent / 100f) * maxH).roundToInt() - 28,
+                    )
                   }
+                  .size(28.dp),
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Icon(
+                    Icons.AutoMirrored.Rounded.Comment,
+                    contentDescription = "批注",
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(16.dp),
+                  )
                 }
               }
             }

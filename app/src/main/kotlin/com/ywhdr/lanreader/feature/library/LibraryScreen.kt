@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
 import com.ywhdr.lanreader.core.model.AppPreferences
 import com.ywhdr.lanreader.core.model.ArchiveItem
@@ -240,13 +241,17 @@ fun LibraryScreen(
                 items(
                   count = pagingItems.itemCount,
                   key = pagingItems.itemKey { it.id },
+                  contentType = pagingItems.itemContentType { "archive_grid" },
                 ) { index ->
                   val item = pagingItems[index] ?: return@items
+                  val thumbUrl = remember(item.id, item.isTankoubon, activeServer?.baseUrl) {
+                    viewModel.repository.thumbnailUrl(item.id, item.isTankoubon)
+                  }
                   ArchiveGridCard(
                     item = item,
-                    thumbnailUrl = viewModel.repository.thumbnailUrl(item.id, item.isTankoubon),
+                    thumbnailUrl = thumbUrl,
                     isBookmarked = item.id in bookmarkedIds,
-                    onClick = { onOpenArchive(item) },
+                    onClick = remember(item.id) { { onOpenArchive(item) } },
                   )
                 }
 
@@ -270,14 +275,18 @@ fun LibraryScreen(
                 items(
                   count = pagingItems.itemCount,
                   key = pagingItems.itemKey { it.id },
+                  contentType = pagingItems.itemContentType { "archive_list" },
                 ) { index ->
                   val item = pagingItems[index] ?: return@items
+                  val thumbUrl = remember(item.id, item.isTankoubon, activeServer?.baseUrl) {
+                    viewModel.repository.thumbnailUrl(item.id, item.isTankoubon)
+                  }
                   ArchiveListRow(
                     item = item,
-                    thumbnailUrl = viewModel.repository.thumbnailUrl(item.id, item.isTankoubon),
+                    thumbnailUrl = thumbUrl,
                     isBookmarked = item.id in bookmarkedIds,
-                    onClick = { onOpenArchive(item) },
-                    onBookmarkClick = { viewModel.toggleBookmark(item.id) },
+                    onClick = remember(item.id) { { onOpenArchive(item) } },
+                    onBookmarkClick = remember(item.id) { { viewModel.toggleBookmark(item.id) } },
                   )
                 }
 

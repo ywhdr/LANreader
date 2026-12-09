@@ -28,11 +28,11 @@ jobs:
           chmod +x gradlew
           ./gradlew testDebugUnitTest
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug
+      - name: Build Release APK
+        run: ./gradlew assembleRelease
 
-      - name: Upload Debug APK
+      - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: LANreader-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: LANreader-release-apk
+          path: app/build/outputs/apk/release/*.apk

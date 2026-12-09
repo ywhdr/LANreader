@@ -12,14 +12,15 @@ android {
     applicationId = "com.ywhdr.lanreader"
     minSdk = 26
     targetSdk = 36
-    versionCode = 5
-    versionName = "0.1.4"
+    versionCode = 6
+    versionName = "0.1.5"
   }
 
   buildTypes {
     release {
       isMinifyEnabled = true
       isShrinkResources = true
+      signingConfig = signingConfigs.getByName("debug")
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
     debug {

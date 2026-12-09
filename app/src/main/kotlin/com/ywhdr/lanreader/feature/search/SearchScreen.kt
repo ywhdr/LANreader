@@ -41,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
 import com.ywhdr.lanreader.core.model.ArchiveItem
 import com.ywhdr.lanreader.core.model.SortBy
@@ -306,13 +308,17 @@ fun SearchScreen(
                 items(
                   count = pagingItems.itemCount,
                   key = pagingItems.itemKey { it.id },
+                  contentType = pagingItems.itemContentType { "search_grid" },
                 ) { index ->
                   val item = pagingItems[index] ?: return@items
+                  val thumbUrl = remember(item.id, item.isTankoubon, activeServer?.baseUrl) {
+                    viewModel.repository.thumbnailUrl(item.id, item.isTankoubon)
+                  }
                   ArchiveGridCard(
                     item = item,
-                    thumbnailUrl = viewModel.repository.thumbnailUrl(item.id, item.isTankoubon),
+                    thumbnailUrl = thumbUrl,
                     isBookmarked = item.id in bookmarkedIds,
-                    onClick = { onOpenArchive(item) },
+                    onClick = remember(item.id) { { onOpenArchive(item) } },
                   )
                 }
 

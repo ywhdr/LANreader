@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
 import coil3.compose.AsyncImage
 import com.ywhdr.lanreader.core.model.ArchiveItem
@@ -272,13 +273,17 @@ fun BookmarksScreen(
                 items(
                   count = pagingItems.itemCount,
                   key = pagingItems.itemKey { it.id },
+                  contentType = pagingItems.itemContentType { "bookmark_grid" },
                 ) { index ->
                   val item = pagingItems[index] ?: return@items
+                  val thumbUrl = remember(item.id, item.isTankoubon, activeServer?.baseUrl) {
+                    viewModel.repository.thumbnailUrl(item.id, item.isTankoubon)
+                  }
                   ArchiveGridCard(
                     item = item,
-                    thumbnailUrl = viewModel.repository.thumbnailUrl(item.id, item.isTankoubon),
+                    thumbnailUrl = thumbUrl,
                     isBookmarked = item.id in bookmarkedIds,
-                    onClick = { onOpenArchive(item) },
+                    onClick = remember(item.id) { { onOpenArchive(item) } },
                   )
                 }
 

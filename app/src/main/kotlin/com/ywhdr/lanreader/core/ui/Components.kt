@@ -40,6 +40,7 @@ import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,12 +48,27 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import coil3.size.Precision
 import com.ywhdr.lanreader.core.model.ArchiveItem
+
+private val CardShape = RoundedCornerShape(14.dp)
+private val ThumbShape = RoundedCornerShape(10.dp)
+private val BadgeShape = RoundedCornerShape(6.dp)
+private val ListBadgeShape = RoundedCornerShape(bottomEnd = 8.dp)
+private val BookmarkBadgeBg = Color.Black.copy(alpha = 0.55f)
+private val BookmarkIconTint = Color(0xFFFFD54F)
+private val CoverBottomScrim = Brush.verticalGradient(
+  colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+)
+private val ProgressTrackColor = Color.White.copy(alpha = 0.25f)
 
 @Composable
 fun ArchiveGridCard(
@@ -62,10 +78,22 @@ fun ArchiveGridCard(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
+  val imageRequest = remember(thumbnailUrl) {
+    thumbnailUrl?.let { url ->
+      ImageRequest.Builder(context)
+        .data(url)
+        .size(360, 510)
+        .precision(Precision.INEXACT)
+        .crossfade(false)
+        .build()
+    }
+  }
+
   Card(
     onClick = onClick,
     modifier = modifier.fillMaxWidth(),
-    shape = RoundedCornerShape(14.dp),
+    shape = CardShape,
     colors = CardDefaults.cardColors(
       containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ),
@@ -78,43 +106,42 @@ fun ArchiveGridCard(
           .background(MaterialTheme.colorScheme.surfaceContainerHighest),
       ) {
         AsyncImage(
-          model = thumbnailUrl,
+          model = imageRequest,
           contentDescription = item.title,
           contentScale = ContentScale.Crop,
           modifier = Modifier.fillMaxSize(),
         )
 
-        // Top badges row
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(6.dp)
-            .align(Alignment.TopStart),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (item.isNew) {
-              Surface(
-                color = MaterialTheme.colorScheme.primary,
-                shape = RoundedCornerShape(6.dp),
-              ) {
-                Text(
-                  text = "NEW",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.onPrimary,
-                  modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                )
+        // Top badges row (lightweight Box + background instead of heavy nested Surface)
+        if (item.isNew || item.isTankoubon || isBookmarked) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(6.dp)
+              .align(Alignment.TopStart),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+              if (item.isNew) {
+                Box(
+                  modifier = Modifier
+                    .background(MaterialTheme.colorScheme.primary, BadgeShape)
+                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                ) {
+                  Text(
+                    text = "NEW",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                  )
+                }
               }
-            }
-            if (item.isTankoubon) {
-              Surface(
-                color = MaterialTheme.colorScheme.tertiaryContainer,
-                shape = RoundedCornerShape(6.dp),
-              ) {
+              if (item.isTankoubon) {
                 Row(
                   verticalAlignment = Alignment.CenterVertically,
-                  modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                  modifier = Modifier
+                    .background(MaterialTheme.colorScheme.tertiaryContainer, BadgeShape)
+                    .padding(horizontal = 5.dp, vertical = 2.dp),
                 ) {
                   Icon(
                     imageVector = Icons.Rounded.CollectionsBookmark,
@@ -131,21 +158,20 @@ fun ArchiveGridCard(
                 }
               }
             }
-          }
 
-          if (isBookmarked) {
-            Surface(
-              color = Color.Black.copy(alpha = 0.55f),
-              shape = CircleShape,
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Bookmark,
-                contentDescription = "已收藏",
-                tint = Color(0xFFFFD54F),
+            if (isBookmarked) {
+              Box(
                 modifier = Modifier
-                  .padding(4.dp)
-                  .size(14.dp),
-              )
+                  .background(BookmarkBadgeBg, CircleShape)
+                  .padding(4.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Bookmark,
+                  contentDescription = "已收藏",
+                  tint = BookmarkIconTint,
+                  modifier = Modifier.size(14.dp),
+                )
+              }
             }
           }
         }
@@ -156,11 +182,7 @@ fun ArchiveGridCard(
             .fillMaxWidth()
             .height(48.dp)
             .align(Alignment.BottomCenter)
-            .background(
-              Brush.verticalGradient(
-                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
-              )
-            )
+            .background(CoverBottomScrim),
         )
 
         if (item.pageCount > 0) {
@@ -180,15 +202,22 @@ fun ArchiveGridCard(
         }
 
         if (item.progressFraction > 0f) {
-          LinearProgressIndicator(
-            progress = { item.progressFraction },
+          Box(
             modifier = Modifier
               .fillMaxWidth()
               .height(3.dp)
-              .align(Alignment.BottomCenter),
-            color = if (item.isCompleted) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
-            trackColor = Color.White.copy(alpha = 0.25f),
-          )
+              .align(Alignment.BottomCenter)
+              .background(ProgressTrackColor),
+          ) {
+            Box(
+              modifier = Modifier
+                .fillMaxWidth(item.progressFraction)
+                .height(3.dp)
+                .background(
+                  if (item.isCompleted) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
+                ),
+            )
+          }
         }
       }
 
@@ -213,10 +242,22 @@ fun ArchiveListRow(
   onBookmarkClick: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
+  val imageRequest = remember(thumbnailUrl) {
+    thumbnailUrl?.let { url ->
+      ImageRequest.Builder(context)
+        .data(url)
+        .size(220, 310)
+        .precision(Precision.INEXACT)
+        .crossfade(false)
+        .build()
+    }
+  }
+
   Card(
     onClick = onClick,
     modifier = modifier.fillMaxWidth(),
-    shape = RoundedCornerShape(14.dp),
+    shape = CardShape,
     colors = CardDefaults.cardColors(
       containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ),
@@ -231,26 +272,26 @@ fun ArchiveListRow(
         modifier = Modifier
           .width(74.dp)
           .aspectRatio(0.72f)
-          .clip(RoundedCornerShape(10.dp))
+          .clip(ThumbShape)
           .background(MaterialTheme.colorScheme.surfaceContainerHighest),
       ) {
         AsyncImage(
-          model = thumbnailUrl,
+          model = imageRequest,
           contentDescription = item.title,
           contentScale = ContentScale.Crop,
           modifier = Modifier.fillMaxSize(),
         )
         if (item.isNew) {
-          Surface(
-            color = MaterialTheme.colorScheme.primary,
-            shape = RoundedCornerShape(bottomEnd = 8.dp),
-            modifier = Modifier.align(Alignment.TopStart),
+          Box(
+            modifier = Modifier
+              .align(Alignment.TopStart)
+              .background(MaterialTheme.colorScheme.primary, ListBadgeShape)
+              .padding(horizontal = 4.dp, vertical = 1.dp),
           ) {
             Text(
               text = "NEW",
               style = MaterialTheme.typography.labelSmall,
               color = MaterialTheme.colorScheme.onPrimary,
-              modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
             )
           }
         }

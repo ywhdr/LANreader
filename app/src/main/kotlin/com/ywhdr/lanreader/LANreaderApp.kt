@@ -11,6 +11,8 @@ import coil3.gif.AnimatedImageDecoder
 import coil3.gif.GifDecoder
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.allowHardware
+import coil3.request.allowRgb565
 import coil3.request.crossfade
 import com.ywhdr.lanreader.core.AppContainer
 import java.io.File
@@ -35,6 +37,9 @@ class LANreaderApp : Application(), SingletonImageLoader.Factory {
           add(GifDecoder.Factory())
         }
       }
+      .allowHardware(true)
+      .allowRgb565(true)
+      .crossfade(false)
       .memoryCache {
         MemoryCache.Builder()
           .maxSizePercent(context, 0.25)
@@ -43,10 +48,9 @@ class LANreaderApp : Application(), SingletonImageLoader.Factory {
       .diskCache {
         DiskCache.Builder()
           .directory(File(cacheDir, "coil_image_cache"))
-          .maxSizeBytes(256L * 1024L * 1024L) // 256 MB
+          .maxSizeBytes(512L * 1024L * 1024L) // 512 MB
           .build()
       }
-      .crossfade(true)
       .build()
   }
 }

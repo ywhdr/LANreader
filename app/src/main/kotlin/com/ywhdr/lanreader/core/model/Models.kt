@@ -1,13 +1,16 @@
 package com.ywhdr.lanreader.core.model
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 
+@Immutable
 @Serializable
 data class CustomHeader(
   val name: String,
   val value: String,
 )
 
+@Immutable
 @Serializable
 data class ServerProfile(
   val id: String,
@@ -17,6 +20,7 @@ data class ServerProfile(
   val customHeaders: List<CustomHeader> = emptyList(),
 )
 
+@Immutable
 @Serializable
 data class ServerInfo(
   val name: String = "LANraragi",
@@ -62,12 +66,14 @@ data class SemVer(val major: Int, val minor: Int, val patch: Int) : Comparable<S
   }
 }
 
+@Immutable
 @Serializable
 data class ToCEntry(
   val name: String,
   val page: Int, // 0-based page index
 )
 
+@Immutable
 @Serializable
 data class ArchiveItem(
   val id: String,
@@ -130,6 +136,7 @@ data class ArchiveItem(
   }
 }
 
+@Immutable
 @Serializable
 data class TankoubonDetail(
   val id: String,
@@ -143,6 +150,7 @@ data class TankoubonDetail(
   val isWebtoon: Boolean get() = archives.any { it.isWebtoon } || tagsRaw.contains("webtoon", ignoreCase = true)
 }
 
+@Immutable
 @Serializable
 data class CategoryItem(
   val id: String,
@@ -155,6 +163,7 @@ data class CategoryItem(
   val isDynamic: Boolean get() = search.isNotBlank()
 }
 
+@Immutable
 @Serializable
 data class TagSuggestion(
   val namespace: String,
@@ -169,6 +178,7 @@ data class TagSuggestion(
   }
 }
 
+@Immutable
 @Serializable
 data class RecentReadEntry(
   val serverId: String,
@@ -180,6 +190,7 @@ data class RecentReadEntry(
   val updatedAtMillis: Long,
 )
 
+@Immutable
 @Serializable
 data class StampAnnotation(
   val id: String,
@@ -222,6 +233,7 @@ enum class ReaderBackground {
   White,
 }
 
+@Immutable
 @Serializable
 data class AppPreferences(
   val themeMode: ThemeMode = ThemeMode.System,
@@ -245,6 +257,7 @@ data class AppPreferences(
   val githubUpdateToken: String = "",
 )
 
+@Immutable
 data class SearchFilterState(
   val query: String = "",
   val categoryId: String = "",

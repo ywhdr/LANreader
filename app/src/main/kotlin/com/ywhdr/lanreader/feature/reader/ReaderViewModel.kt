@@ -1,11 +1,14 @@
 package com.ywhdr.lanreader.feature.reader
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import coil3.SingletonImageLoader
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import coil3.request.crossfade
+import coil3.size.Precision
 import com.ywhdr.lanreader.core.data.LrrRepository
 import com.ywhdr.lanreader.core.model.AppPreferences
 import com.ywhdr.lanreader.core.model.ReaderBackground
@@ -24,6 +27,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+@Immutable
 data class ReaderPage(
   val globalIndex: Int,
   val archiveId: String,
@@ -32,18 +36,22 @@ data class ReaderPage(
   val thumbnailUrl: String?,
 )
 
+@Immutable
 sealed interface PageSpread {
   val primaryPageIndex: Int
 
+  @Immutable
   data class Single(val page: ReaderPage) : PageSpread {
     override val primaryPageIndex: Int get() = page.globalIndex
   }
 
+  @Immutable
   data class Double(val first: ReaderPage, val second: ReaderPage) : PageSpread {
     override val primaryPageIndex: Int get() = first.globalIndex
   }
 }
 
+@Immutable
 data class ReaderUiState(
   val isLoading: Boolean = true,
   val error: String? = null,
@@ -237,7 +245,7 @@ class ReaderViewModel(
     loadStampsForCurrentPage(clamped)
   }
 
-  fun preloadAround(pageIndex: Int, context: Context) {
+  fun preloadAround(pageIndex: Int, context: Context, viewportWidthPx: Int = 0, viewportHeightPx: Int = 0) {
     val state = _uiState.value
     if (state.pages.isEmpty()) return
     val loader = SingletonImageLoader.get(context)
@@ -246,12 +254,16 @@ class ReaderViewModel(
     for (idx in start..end) {
       if (preloadedIndices.add(idx)) {
         val url = state.pages[idx].imageUrl
-        val req = ImageRequest.Builder(context)
+        val reqBuilder = ImageRequest.Builder(context)
           .data(url)
           .diskCachePolicy(CachePolicy.ENABLED)
           .memoryCachePolicy(CachePolicy.ENABLED)
-          .build()
-        loader.enqueue(req)
+          .precision(Precision.INEXACT)
+          .crossfade(false)
+        if (viewportWidthPx > 0 && viewportHeightPx > 0 && state.readingMode != ReadingMode.Webtoon) {
+          reqBuilder.size(viewportWidthPx, viewportHeightPx)
+        }
+        loader.enqueue(reqBuilder.build())
       }
     }
   }

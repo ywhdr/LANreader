@@ -92,26 +92,26 @@ class LrrApiClient(
     noFallback: Boolean = true,
   ): String? {
     val profile = activeProfileProvider() ?: return null
-    val normalized = normalizeBaseUrl(profile.baseUrl)
-    val base = normalized.toHttpUrlOrNull() ?: return null
-    return base.newBuilder().apply {
-      addPathSegment("api")
-      if (isTankoubon) {
-        addPathSegment("tankoubons")
-        addPathSegment(id)
-        addPathSegment("thumbnail")
-      } else {
-        addPathSegment("archives")
-        addPathSegment(id)
-        addPathSegment("thumbnail")
-        if (zeroBasedPage != null) {
-          addQueryParameter("page", (zeroBasedPage + 1).toString())
-        }
+    val base = normalizeBaseUrl(profile.baseUrl)
+    if (base.isEmpty()) return null
+    // Fast O(1) string path avoids OkHttp HttpUrl parsing inside LazyGrid scroll frames
+    val path = if (isTankoubon) {
+      "$base/api/tankoubons/$id/thumbnail"
+    } else {
+      "$base/api/archives/$id/thumbnail"
+    }
+    return buildString(path.length + 32) {
+      append(path)
+      var hasQuery = false
+      if (!isTankoubon && zeroBasedPage != null) {
+        append("?page=")
+        append(zeroBasedPage + 1)
+        hasQuery = true
       }
       if (noFallback) {
-        addQueryParameter("no_fallback", "true")
+        append(if (hasQuery) "&no_fallback=true" else "?no_fallback=true")
       }
-    }.build().toString()
+    }
   }
 
   fun resolvePageUrl(rawServerPath: String): String? {
