@@ -1,5 +1,7 @@
 package com.ywhdr.lanreader
 
+import android.content.Context
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.CollectionsBookmark
@@ -8,15 +10,20 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
+import androidx.compose.material3.adaptive.navigationsuite.rememberNavigationSuiteScaffoldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -88,14 +95,46 @@ fun MainNavigation(container: AppContainer) {
     onBack = { backStack.removeLastOrNull() },
     entryProvider = entryProvider {
       entry<HomeKey> {
+        val navigationSuiteState = rememberNavigationSuiteScaffoldState()
+        val isCompactWidth = LocalConfiguration.current.screenWidthDp < 600
+        val isTouchExplorationEnabled = rememberTouchExplorationEnabled()
+        var isChromeVisible by remember { mutableStateOf(true) }
+        var libraryScrollToTopTick by remember { mutableIntStateOf(0) }
+        var searchScrollToTopTick by remember { mutableIntStateOf(0) }
+
+        LaunchedEffect(currentTab) {
+          isChromeVisible = true
+        }
+
+        val shouldShowNavigation = isChromeVisible || !isCompactWidth || isTouchExplorationEnabled
+        LaunchedEffect(shouldShowNavigation) {
+          if (shouldShowNavigation) {
+            navigationSuiteState.show()
+          } else {
+            navigationSuiteState.hide()
+          }
+        }
+
         NavigationSuiteScaffold(
+          state = navigationSuiteState,
           navigationSuiteItems = {
             HomeTab.entries.forEach { tab ->
               item(
                 icon = { Icon(tab.icon, contentDescription = tab.label) },
                 label = { Text(tab.label) },
                 selected = currentTab == tab,
-                onClick = { currentTab = tab },
+                onClick = {
+                  if (currentTab == tab) {
+                    isChromeVisible = true
+                    when (tab) {
+                      HomeTab.Library -> libraryScrollToTopTick++
+                      HomeTab.Search -> searchScrollToTopTick++
+                      else -> Unit
+                    }
+                  } else {
+                    currentTab = tab
+                  }
+                },
               )
             }
           },
@@ -103,6 +142,9 @@ fun MainNavigation(container: AppContainer) {
           when (currentTab) {
             HomeTab.Library -> LibraryScreen(
               viewModel = libraryVm,
+              isChromeVisible = isChromeVisible,
+              onChromeVisibilityChange = { visible -> isChromeVisible = visible },
+              scrollToTopTick = libraryScrollToTopTick,
               onOpenArchive = { item ->
                 backStack.add(DetailKey(archiveId = item.id, isTankoubon = item.isTankoubon))
               },
@@ -129,6 +171,9 @@ fun MainNavigation(container: AppContainer) {
               viewModel = searchVm,
               initialQuery = pendingSearchQuery,
               onInitialQueryConsumed = { pendingSearchQuery = null },
+              isChromeVisible = isChromeVisible,
+              onChromeVisibilityChange = { visible -> isChromeVisible = visible },
+              scrollToTopTick = searchScrollToTopTick,
               onOpenArchive = { item ->
                 backStack.add(DetailKey(archiveId = item.id, isTankoubon = item.isTankoubon))
               },
@@ -201,6 +246,24 @@ fun MainNavigation(container: AppContainer) {
     onOpenInstallPermission = { container.appUpdateManager.openUnknownSourcesSettings() },
     onDismiss = { container.appUpdateManager.dismiss() },
   )
+}
+
+@Composable
+private fun rememberTouchExplorationEnabled(): Boolean {
+  val context = LocalContext.current
+  val am = remember(context) {
+    context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+  }
+  var enabled by remember(am) { mutableStateOf(am?.isTouchExplorationEnabled == true) }
+  DisposableEffect(am) {
+    if (am == null) return@DisposableEffect onDispose {}
+    val listener = AccessibilityManager.TouchExplorationStateChangeListener { isEnabled ->
+      enabled = isEnabled
+    }
+    am.addTouchExplorationStateChangeListener(listener)
+    onDispose { am.removeTouchExplorationStateChangeListener(listener) }
+  }
+  return enabled
 }
 
 @Suppress("UNCHECKED_CAST")

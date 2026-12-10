@@ -16,7 +16,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Check
@@ -42,9 +44,11 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +64,7 @@ import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
 import com.ywhdr.lanreader.core.model.AppPreferences
 import com.ywhdr.lanreader.core.model.ArchiveItem
+import com.ywhdr.lanreader.core.model.CategoryItem
 import com.ywhdr.lanreader.core.model.LibraryLayoutMode
 import com.ywhdr.lanreader.core.model.SearchFilterState
 import com.ywhdr.lanreader.core.model.SortBy
@@ -71,6 +76,7 @@ import com.ywhdr.lanreader.core.ui.ErrorStateView
 import com.ywhdr.lanreader.core.ui.LoadingStateView
 import com.ywhdr.lanreader.core.ui.NoServerConfiguredView
 import com.ywhdr.lanreader.core.ui.PagingFooterItem
+import com.ywhdr.lanreader.core.ui.rememberScrollBarNestedScrollConnection
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,6 +84,9 @@ fun LibraryScreen(
   viewModel: LibraryViewModel,
   onOpenArchive: (ArchiveItem) -> Unit,
   onOpenSettings: () -> Unit,
+  isChromeVisible: Boolean = true,
+  onChromeVisibilityChange: (Boolean) -> Unit = {},
+  scrollToTopTick: Int = 0,
   modifier: Modifier = Modifier,
 ) {
   val activeServer by viewModel.repository.activeServer.collectAsState()
@@ -92,10 +101,52 @@ fun LibraryScreen(
 
   val pagingItems = viewModel.archives.collectAsLazyPagingItems()
   val snackbarHostState = remember { SnackbarHostState() }
-  val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+  val topAppBarState = rememberTopAppBarState()
+  val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior(topAppBarState)
+  val gridState = rememberLazyGridState()
+  val listState = rememberLazyListState()
 
   var showFilterSheet by remember { mutableStateOf(false) }
   var showRandomSheet by remember { mutableStateOf(false) }
+
+  val isGrid = prefs.libraryLayout == LibraryLayoutMode.Grid
+  val hasScrollableList = activeServer != null && pagingItems.itemCount > 0 && !showFilterSheet && !showRandomSheet
+  val isAtTop by remember(isGrid) {
+    derivedStateOf {
+      if (isGrid) !gridState.canScrollBackward else !listState.canScrollBackward
+    }
+  }
+
+  val bottomBarScrollConnection = rememberScrollBarNestedScrollConnection(
+    enabled = hasScrollableList,
+    isVisible = isChromeVisible,
+    canScrollBackward = { if (isGrid) gridState.canScrollBackward else listState.canScrollBackward },
+    canScrollForward = { if (isGrid) gridState.canScrollForward else listState.canScrollForward },
+    onVisibilityChange = onChromeVisibilityChange,
+  )
+
+  LaunchedEffect(isAtTop) {
+    if (isAtTop) {
+      onChromeVisibilityChange(true)
+    }
+  }
+
+  LaunchedEffect(filter, prefs.libraryLayout) {
+    topAppBarState.heightOffset = 0f
+    onChromeVisibilityChange(true)
+  }
+
+  LaunchedEffect(scrollToTopTick) {
+    if (scrollToTopTick > 0) {
+      topAppBarState.heightOffset = 0f
+      onChromeVisibilityChange(true)
+      if (isGrid) {
+        gridState.animateScrollToItem(0)
+      } else {
+        listState.animateScrollToItem(0)
+      }
+    }
+  }
 
   LaunchedEffect(snackbarMsg) {
     snackbarMsg?.let {
@@ -105,7 +156,9 @@ fun LibraryScreen(
   }
 
   Scaffold(
-    modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+    modifier = modifier
+      .nestedScroll(scrollBehavior.nestedScrollConnection)
+      .nestedScroll(bottomBarScrollConnection),
     snackbarHost = { SnackbarHost(snackbarHostState) },
     topBar = {
       TopAppBar(
@@ -162,143 +215,177 @@ fun LibraryScreen(
       return@Scaffold
     }
 
-    Column(
+    val topPadding = innerPadding.calculateTopPadding()
+    val bottomPadding = innerPadding.calculateBottomPadding()
+    val isRefreshing = pagingItems.loadState.refresh is LoadState.Loading
+    val refreshState = pagingItems.loadState.refresh
+
+    PullToRefreshBox(
+      isRefreshing = isRefreshing && pagingItems.itemCount > 0,
+      onRefresh = {
+        viewModel.refresh()
+        pagingItems.refresh()
+      },
       modifier = Modifier
         .fillMaxSize()
-        .padding(innerPadding),
+        .padding(top = topPadding),
     ) {
-      // Category selector strip
-      if (categories.isNotEmpty()) {
-        LazyRow(
-          contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          item(key = "cat_all") {
-            FilterChip(
-              selected = filter.categoryId.isEmpty(),
-              onClick = { viewModel.selectCategory("") },
-              label = { Text("全部") },
-              leadingIcon = if (filter.categoryId.isEmpty()) {
-                { Icon(Icons.Rounded.Check, contentDescription = null) }
-              } else null,
-            )
-          }
-          items(categories, key = { it.id }) { cat ->
-            val selected = filter.categoryId == cat.id
-            FilterChip(
-              selected = selected,
-              onClick = { viewModel.selectCategory(if (selected) "" else cat.id) },
-              label = { Text(cat.name) },
-              leadingIcon = if (selected) {
-                { Icon(Icons.Rounded.Check, contentDescription = null) }
-              } else null,
-            )
-          }
-        }
-      }
-
-      val isRefreshing = pagingItems.loadState.refresh is LoadState.Loading
-      PullToRefreshBox(
-        isRefreshing = isRefreshing && pagingItems.itemCount > 0,
-        onRefresh = {
-          viewModel.refresh()
-          pagingItems.refresh()
-        },
-        modifier = Modifier.fillMaxSize(),
-      ) {
-        val refreshState = pagingItems.loadState.refresh
-        when {
-          refreshState is LoadState.Loading && pagingItems.itemCount == 0 -> {
+      when {
+        refreshState is LoadState.Loading && pagingItems.itemCount == 0 -> {
+          Column(modifier = Modifier.fillMaxSize().padding(bottom = bottomPadding)) {
+            if (categories.isNotEmpty()) {
+              CategoryFilterStrip(
+                categories = categories,
+                selectedCategoryId = filter.categoryId,
+                onSelectCategory = viewModel::selectCategory,
+              )
+            }
             LoadingStateView("正在拉取书库…")
           }
-          refreshState is LoadState.Error && pagingItems.itemCount == 0 -> {
-            val detail = refreshState.error.message?.takeIf { it.isNotBlank() }
-              ?: "无法加载书库 (${refreshState.error::class.simpleName})"
+        }
+        refreshState is LoadState.Error && pagingItems.itemCount == 0 -> {
+          val detail = refreshState.error.message?.takeIf { it.isNotBlank() }
+            ?: "无法加载书库 (${refreshState.error::class.simpleName})"
+          Column(modifier = Modifier.fillMaxSize().padding(bottom = bottomPadding)) {
+            if (categories.isNotEmpty()) {
+              CategoryFilterStrip(
+                categories = categories,
+                selectedCategoryId = filter.categoryId,
+                onSelectCategory = viewModel::selectCategory,
+              )
+            }
             ErrorStateView(
               message = detail,
               onRetry = { pagingItems.retry() },
             )
           }
-          else -> {
-            if (pagingItems.itemCount == 0 && refreshState is LoadState.NotLoading) {
+        }
+        else -> {
+          if (pagingItems.itemCount == 0 && refreshState is LoadState.NotLoading) {
+            Column(modifier = Modifier.fillMaxSize().padding(bottom = bottomPadding)) {
+              if (categories.isNotEmpty()) {
+                CategoryFilterStrip(
+                  categories = categories,
+                  selectedCategoryId = filter.categoryId,
+                  onSelectCategory = viewModel::selectCategory,
+                )
+              }
               EmptyStateView(
                 title = "当前筛选下没有漫画",
                 subtitle = "试试切换分类或放宽筛选条件",
               )
-            } else if (prefs.libraryLayout == LibraryLayoutMode.Grid) {
-              val columns = if (prefs.gridColumns > 0) {
-                GridCells.Fixed(prefs.gridColumns)
-              } else {
-                GridCells.Adaptive(minSize = 148.dp)
-              }
-              LazyVerticalGrid(
-                columns = columns,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxSize(),
-              ) {
-                items(
-                  count = pagingItems.itemCount,
-                  key = pagingItems.itemKey { it.id },
-                  contentType = pagingItems.itemContentType { "archive_grid" },
-                ) { index ->
-                  val item = pagingItems[index] ?: return@items
-                  val thumbUrl = remember(item.id, item.isTankoubon, activeServer?.baseUrl) {
-                    viewModel.repository.thumbnailUrl(item.id, item.isTankoubon)
-                  }
-                  ArchiveGridCard(
-                    item = item,
-                    thumbnailUrl = thumbUrl,
-                    isBookmarked = item.id in bookmarkedIds,
-                    onClick = remember(item.id) { { onOpenArchive(item) } },
-                  )
-                }
-
-                val appendState = pagingItems.loadState.append
-                if (appendState is LoadState.Loading || appendState is LoadState.Error) {
-                  item(span = { GridItemSpan(maxLineSpan) }) {
-                    PagingFooterItem(
-                      isLoading = appendState is LoadState.Loading,
-                      errorMessage = (appendState as? LoadState.Error)?.error?.message,
-                      onRetry = { pagingItems.retry() },
-                    )
-                  }
-                }
-              }
+            }
+          } else if (isGrid) {
+            val columns = if (prefs.gridColumns > 0) {
+              GridCells.Fixed(prefs.gridColumns)
             } else {
-              LazyColumn(
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxSize(),
-              ) {
-                items(
-                  count = pagingItems.itemCount,
-                  key = pagingItems.itemKey { it.id },
-                  contentType = pagingItems.itemContentType { "archive_list" },
-                ) { index ->
-                  val item = pagingItems[index] ?: return@items
-                  val thumbUrl = remember(item.id, item.isTankoubon, activeServer?.baseUrl) {
-                    viewModel.repository.thumbnailUrl(item.id, item.isTankoubon)
-                  }
-                  ArchiveListRow(
-                    item = item,
-                    thumbnailUrl = thumbUrl,
-                    isBookmarked = item.id in bookmarkedIds,
-                    onClick = remember(item.id) { { onOpenArchive(item) } },
-                    onBookmarkClick = remember(item.id) { { viewModel.toggleBookmark(item.id) } },
+              GridCells.Adaptive(minSize = 148.dp)
+            }
+            LazyVerticalGrid(
+              state = gridState,
+              columns = columns,
+              contentPadding = PaddingValues(
+                start = 12.dp,
+                end = 12.dp,
+                top = 4.dp,
+                bottom = bottomPadding + 12.dp,
+              ),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+              modifier = Modifier.fillMaxSize(),
+            ) {
+              if (categories.isNotEmpty()) {
+                item(
+                  key = "category_strip",
+                  span = { GridItemSpan(maxLineSpan) },
+                  contentType = "category_strip",
+                ) {
+                  CategoryFilterStrip(
+                    categories = categories,
+                    selectedCategoryId = filter.categoryId,
+                    onSelectCategory = viewModel::selectCategory,
+                    horizontalPadding = 4.dp,
                   )
                 }
+              }
 
-                val appendState = pagingItems.loadState.append
-                if (appendState is LoadState.Loading || appendState is LoadState.Error) {
-                  item {
-                    PagingFooterItem(
-                      isLoading = appendState is LoadState.Loading,
-                      errorMessage = (appendState as? LoadState.Error)?.error?.message,
-                      onRetry = { pagingItems.retry() },
-                    )
-                  }
+              items(
+                count = pagingItems.itemCount,
+                key = pagingItems.itemKey { it.id },
+                contentType = pagingItems.itemContentType { "archive_grid" },
+              ) { index ->
+                val item = pagingItems[index] ?: return@items
+                val thumbUrl = remember(item.id, item.isTankoubon, activeServer?.baseUrl) {
+                  viewModel.repository.thumbnailUrl(item.id, item.isTankoubon)
+                }
+                ArchiveGridCard(
+                  item = item,
+                  thumbnailUrl = thumbUrl,
+                  isBookmarked = item.id in bookmarkedIds,
+                  onClick = remember(item.id) { { onOpenArchive(item) } },
+                )
+              }
+
+              val appendState = pagingItems.loadState.append
+              if (appendState is LoadState.Loading || appendState is LoadState.Error) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                  PagingFooterItem(
+                    isLoading = appendState is LoadState.Loading,
+                    errorMessage = (appendState as? LoadState.Error)?.error?.message,
+                    onRetry = { pagingItems.retry() },
+                  )
+                }
+              }
+            }
+          } else {
+            LazyColumn(
+              state = listState,
+              contentPadding = PaddingValues(
+                start = 12.dp,
+                end = 12.dp,
+                top = 4.dp,
+                bottom = bottomPadding + 12.dp,
+              ),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+              modifier = Modifier.fillMaxSize(),
+            ) {
+              if (categories.isNotEmpty()) {
+                item(key = "category_strip", contentType = "category_strip") {
+                  CategoryFilterStrip(
+                    categories = categories,
+                    selectedCategoryId = filter.categoryId,
+                    onSelectCategory = viewModel::selectCategory,
+                    horizontalPadding = 4.dp,
+                  )
+                }
+              }
+
+              items(
+                count = pagingItems.itemCount,
+                key = pagingItems.itemKey { it.id },
+                contentType = pagingItems.itemContentType { "archive_list" },
+              ) { index ->
+                val item = pagingItems[index] ?: return@items
+                val thumbUrl = remember(item.id, item.isTankoubon, activeServer?.baseUrl) {
+                  viewModel.repository.thumbnailUrl(item.id, item.isTankoubon)
+                }
+                ArchiveListRow(
+                  item = item,
+                  thumbnailUrl = thumbUrl,
+                  isBookmarked = item.id in bookmarkedIds,
+                  onClick = remember(item.id) { { onOpenArchive(item) } },
+                  onBookmarkClick = remember(item.id) { { viewModel.toggleBookmark(item.id) } },
+                )
+              }
+
+              val appendState = pagingItems.loadState.append
+              if (appendState is LoadState.Loading || appendState is LoadState.Error) {
+                item {
+                  PagingFooterItem(
+                    isLoading = appendState is LoadState.Loading,
+                    errorMessage = (appendState as? LoadState.Error)?.error?.message,
+                    onRetry = { pagingItems.retry() },
+                  )
                 }
               }
             }
@@ -336,6 +423,41 @@ fun LibraryScreen(
         viewModel.clearRandomPicks()
       },
     )
+  }
+}
+
+@Composable
+private fun CategoryFilterStrip(
+  categories: List<CategoryItem>,
+  selectedCategoryId: String,
+  onSelectCategory: (String) -> Unit,
+  horizontalPadding: androidx.compose.ui.unit.Dp = 16.dp,
+) {
+  LazyRow(
+    contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 4.dp),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    item(key = "cat_all") {
+      FilterChip(
+        selected = selectedCategoryId.isEmpty(),
+        onClick = { onSelectCategory("") },
+        label = { Text("全部") },
+        leadingIcon = if (selectedCategoryId.isEmpty()) {
+          { Icon(Icons.Rounded.Check, contentDescription = null) }
+        } else null,
+      )
+    }
+    items(categories, key = { it.id }) { cat ->
+      val selected = selectedCategoryId == cat.id
+      FilterChip(
+        selected = selected,
+        onClick = { onSelectCategory(if (selected) "" else cat.id) },
+        label = { Text(cat.name) },
+        leadingIcon = if (selected) {
+          { Icon(Icons.Rounded.Check, contentDescription = null) }
+        } else null,
+      )
+    }
   }
 }
 

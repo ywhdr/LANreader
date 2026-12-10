@@ -199,4 +199,38 @@ class CoreLogicUnitTest {
       com.ywhdr.lanreader.core.update.AppUpdateManager.extractApkDownloadPath(html),
     )
   }
+
+  @Test
+  fun scrollDirectionTrackerRespectsThresholdsAndScrollability() {
+    val tracker = com.ywhdr.lanreader.core.ui.ScrollDirectionTracker(
+      hideThresholdPx = 100f,
+      showThresholdPx = 50f,
+    )
+
+    // Non-scrollable list should never hide bars
+    assertEquals(null, tracker.onVerticalDelta(-200f, canScrollBackward = false, canScrollForward = false))
+    assertTrue(tracker.isVisible)
+
+    // Small downward jitter below threshold should not hide
+    assertEquals(null, tracker.onVerticalDelta(-60f, canScrollBackward = true, canScrollForward = true))
+    assertTrue(tracker.isVisible)
+
+    // Crossing hide threshold hides bars
+    assertEquals(false, tracker.onVerticalDelta(-50f, canScrollBackward = true, canScrollForward = true))
+    assertFalse(tracker.isVisible)
+
+    // Small upward jitter below threshold stays hidden
+    assertEquals(null, tracker.onVerticalDelta(30f, canScrollBackward = true, canScrollForward = true))
+    assertFalse(tracker.isVisible)
+
+    // Crossing show threshold reveals bars
+    assertEquals(true, tracker.onVerticalDelta(25f, canScrollBackward = true, canScrollForward = true))
+    assertTrue(tracker.isVisible)
+
+    // Hiding again, then hitting top reveals bars immediately
+    assertEquals(false, tracker.onVerticalDelta(-120f, canScrollBackward = true, canScrollForward = true))
+    assertFalse(tracker.isVisible)
+    assertEquals(true, tracker.onVerticalDelta(5f, canScrollBackward = false, canScrollForward = true))
+    assertTrue(tracker.isVisible)
+  }
 }
