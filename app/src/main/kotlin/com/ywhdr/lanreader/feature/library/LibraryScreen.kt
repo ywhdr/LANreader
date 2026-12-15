@@ -12,9 +12,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
@@ -42,6 +44,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarState
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTopAppBarState
@@ -59,6 +62,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
+import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
@@ -82,8 +86,12 @@ import com.ywhdr.lanreader.core.ui.rememberScrollBarNestedScrollConnection
 @Composable
 fun LibraryScreen(
   viewModel: LibraryViewModel,
-  onOpenArchive: (ArchiveItem) -> Unit,
+  onOpenArchive: (ArchiveItem, String) -> Unit,
   onOpenSettings: () -> Unit,
+  pagingItems: LazyPagingItems<ArchiveItem> = viewModel.archives.collectAsLazyPagingItems(),
+  gridState: LazyGridState = rememberLazyGridState(),
+  listState: LazyListState = rememberLazyListState(),
+  topAppBarState: TopAppBarState = rememberTopAppBarState(),
   isChromeVisible: Boolean = true,
   onChromeVisibilityChange: (Boolean) -> Unit = {},
   scrollToTopTick: Int = 0,
@@ -93,25 +101,22 @@ fun LibraryScreen(
   val serverInfo by viewModel.repository.serverInfo.collectAsState()
   val categories by viewModel.repository.categories.collectAsState()
   val bookmarkedIds by viewModel.repository.bookmarkedIds.collectAsState()
+  val progressOverrides by viewModel.repository.progressOverrides.collectAsState()
   val prefs by viewModel.repository.preferencesRepository.appPreferences.collectAsState(initial = AppPreferences())
   val filter by viewModel.filter.collectAsState()
   val randomResult by viewModel.randomResult.collectAsState()
   val isLoadingRandom by viewModel.isLoadingRandom.collectAsState()
   val snackbarMsg by viewModel.snackbarMessage.collectAsState()
 
-  val pagingItems = viewModel.archives.collectAsLazyPagingItems()
   val snackbarHostState = remember { SnackbarHostState() }
-  val topAppBarState = rememberTopAppBarState()
   val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior(topAppBarState)
-  val gridState = rememberLazyGridState()
-  val listState = rememberLazyListState()
 
   var showFilterSheet by remember { mutableStateOf(false) }
   var showRandomSheet by remember { mutableStateOf(false) }
 
   val isGrid = prefs.libraryLayout == LibraryLayoutMode.Grid
   val hasScrollableList = activeServer != null && pagingItems.itemCount > 0 && !showFilterSheet && !showRandomSheet
-  val isAtTop by remember(isGrid) {
+  val isAtTop by remember(isGrid, gridState, listState) {
     derivedStateOf {
       if (isGrid) !gridState.canScrollBackward else !listState.canScrollBackward
     }
@@ -131,9 +136,15 @@ fun LibraryScreen(
     }
   }
 
+  var previousFilter by remember { mutableStateOf(filter) }
+  var previousLayout by remember { mutableStateOf(prefs.libraryLayout) }
   LaunchedEffect(filter, prefs.libraryLayout) {
-    topAppBarState.heightOffset = 0f
-    onChromeVisibilityChange(true)
+    if (filter != previousFilter || prefs.libraryLayout != previousLayout) {
+      previousFilter = filter
+      previousLayout = prefs.libraryLayout
+      topAppBarState.heightOffset = 0f
+      onChromeVisibilityChange(true)
+    }
   }
 
   LaunchedEffect(scrollToTopTick) {
@@ -314,15 +325,22 @@ fun LibraryScreen(
                 key = pagingItems.itemKey { it.id },
                 contentType = pagingItems.itemContentType { "archive_grid" },
               ) { index ->
-                val item = pagingItems[index] ?: return@items
+                val rawItem = pagingItems[index] ?: return@items
+                val item = progressOverrides[rawItem.id]?.let { (prog, isNew) ->
+                  rawItem.copy(progress = prog, isNew = isNew)
+                } ?: rawItem
                 val thumbUrl = remember(item.id, item.isTankoubon, activeServer?.baseUrl) {
                   viewModel.repository.thumbnailUrl(item.id, item.isTankoubon)
                 }
+                val transitionKey = "lib_${item.id}"
                 ArchiveGridCard(
                   item = item,
                   thumbnailUrl = thumbUrl,
                   isBookmarked = item.id in bookmarkedIds,
-                  onClick = remember(item.id) { { onOpenArchive(item) } },
+                  sharedTransitionKey = transitionKey,
+                  onClick = remember(item.id, item.title, item.pageCount, item.progress, item.isNew) {
+                    { onOpenArchive(item, transitionKey) }
+                  },
                 )
               }
 
@@ -365,15 +383,22 @@ fun LibraryScreen(
                 key = pagingItems.itemKey { it.id },
                 contentType = pagingItems.itemContentType { "archive_list" },
               ) { index ->
-                val item = pagingItems[index] ?: return@items
+                val rawItem = pagingItems[index] ?: return@items
+                val item = progressOverrides[rawItem.id]?.let { (prog, isNew) ->
+                  rawItem.copy(progress = prog, isNew = isNew)
+                } ?: rawItem
                 val thumbUrl = remember(item.id, item.isTankoubon, activeServer?.baseUrl) {
                   viewModel.repository.thumbnailUrl(item.id, item.isTankoubon)
                 }
+                val transitionKey = "lib_${item.id}"
                 ArchiveListRow(
                   item = item,
                   thumbnailUrl = thumbUrl,
                   isBookmarked = item.id in bookmarkedIds,
-                  onClick = remember(item.id) { { onOpenArchive(item) } },
+                  sharedTransitionKey = transitionKey,
+                  onClick = remember(item.id, item.title, item.pageCount, item.progress, item.isNew) {
+                    { onOpenArchive(item, transitionKey) }
+                  },
                   onBookmarkClick = remember(item.id) { { viewModel.toggleBookmark(item.id) } },
                 )
               }
@@ -416,7 +441,7 @@ fun LibraryScreen(
       onRefresh = { viewModel.fetchRandomPicks() },
       onSelect = { item ->
         showRandomSheet = false
-        onOpenArchive(item)
+        onOpenArchive(item, "random_${item.id}")
       },
       onDismiss = {
         showRandomSheet = false

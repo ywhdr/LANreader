@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -57,6 +59,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
+import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
@@ -70,25 +73,28 @@ import com.ywhdr.lanreader.core.ui.ErrorStateView
 import com.ywhdr.lanreader.core.ui.LoadingStateView
 import com.ywhdr.lanreader.core.ui.NoServerConfiguredView
 import com.ywhdr.lanreader.core.ui.PagingFooterItem
+import com.ywhdr.lanreader.core.ui.rememberThumbnailImageRequest
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BookmarksScreen(
   viewModel: BookmarksViewModel,
-  onOpenArchive: (ArchiveItem) -> Unit,
+  onOpenArchive: (ArchiveItem, String) -> Unit,
   onContinueRead: (archiveId: String, title: String, page: Int, isTankoubon: Boolean) -> Unit,
   onOpenSettings: () -> Unit,
+  pagingItems: LazyPagingItems<ArchiveItem> = viewModel.bookmarkedArchives.collectAsLazyPagingItems(),
+  gridState: LazyGridState = rememberLazyGridState(),
   modifier: Modifier = Modifier,
 ) {
   val activeServer by viewModel.repository.activeServer.collectAsState()
   val categories by viewModel.repository.categories.collectAsState()
   val bookmarkCatId by viewModel.repository.bookmarkCategoryId.collectAsState()
   val bookmarkedIds by viewModel.repository.bookmarkedIds.collectAsState()
+  val progressOverrides by viewModel.repository.progressOverrides.collectAsState()
   val recentReads by viewModel.recentReadsForCurrentServer.collectAsState()
   val isBinding by viewModel.isBinding.collectAsState()
   val message by viewModel.message.collectAsState()
 
-  val pagingItems = viewModel.bookmarkedArchives.collectAsLazyPagingItems()
   val snackbarHostState = remember { SnackbarHostState() }
   var showBindDialog by remember { mutableStateOf(false) }
 
@@ -150,6 +156,7 @@ fun BookmarksScreen(
         .padding(innerPadding),
     ) {
       LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Adaptive(minSize = 148.dp),
         contentPadding = PaddingValues(12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -275,15 +282,22 @@ fun BookmarksScreen(
                   key = pagingItems.itemKey { it.id },
                   contentType = pagingItems.itemContentType { "bookmark_grid" },
                 ) { index ->
-                  val item = pagingItems[index] ?: return@items
+                  val rawItem = pagingItems[index] ?: return@items
+                  val item = progressOverrides[rawItem.id]?.let { (prog, isNew) ->
+                    rawItem.copy(progress = prog, isNew = isNew)
+                  } ?: rawItem
                   val thumbUrl = remember(item.id, item.isTankoubon, activeServer?.baseUrl) {
                     viewModel.repository.thumbnailUrl(item.id, item.isTankoubon)
                   }
+                  val transitionKey = "bm_${item.id}"
                   ArchiveGridCard(
                     item = item,
                     thumbnailUrl = thumbUrl,
                     isBookmarked = item.id in bookmarkedIds,
-                    onClick = remember(item.id) { { onOpenArchive(item) } },
+                    sharedTransitionKey = transitionKey,
+                    onClick = remember(item.id, item.title, item.pageCount, item.progress, item.isNew) {
+                      { onOpenArchive(item, transitionKey) }
+                    },
                   )
                 }
 
@@ -347,7 +361,7 @@ private fun ContinueReadingCard(
           .background(MaterialTheme.colorScheme.surfaceContainerHighest),
       ) {
         AsyncImage(
-          model = thumbnailUrl,
+          model = rememberThumbnailImageRequest(thumbnailUrl, widthPx = 360, heightPx = 510),
           contentDescription = entry.title,
           contentScale = ContentScale.Crop,
           modifier = Modifier.fillMaxSize(),

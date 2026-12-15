@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -65,6 +66,8 @@ import com.ywhdr.lanreader.core.ui.ArchiveListRow
 import com.ywhdr.lanreader.core.ui.ErrorStateView
 import com.ywhdr.lanreader.core.ui.LoadingStateView
 import com.ywhdr.lanreader.core.ui.NamespaceTagGroups
+import com.ywhdr.lanreader.core.ui.rememberThumbnailImageRequest
+import com.ywhdr.lanreader.core.ui.sharedCoverElement
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -72,14 +75,16 @@ fun DetailScreen(
   viewModel: DetailViewModel,
   onBack: () -> Unit,
   onStartReading: (archiveId: String, title: String, startPage: Int, isTankoubon: Boolean) -> Unit,
-  onOpenVolume: (ArchiveItem) -> Unit,
+  onOpenVolume: (ArchiveItem, String) -> Unit,
   onTagClick: (String) -> Unit,
+  transitionKey: String? = null,
   modifier: Modifier = Modifier,
 ) {
   val uiState by viewModel.uiState.collectAsState()
   val bookmarkedIds by viewModel.repository.bookmarkedIds.collectAsState()
   val progressOverrides by viewModel.repository.progressOverrides.collectAsState()
   val isBookmarked = viewModel.archiveId in bookmarkedIds
+  val listState = rememberLazyListState()
 
   val snackbarHostState = remember { SnackbarHostState() }
   LaunchedEffect(uiState.message) {
@@ -131,10 +136,10 @@ fun DetailScreen(
     },
   ) { innerPadding ->
     when {
-      uiState.isLoading -> {
+      uiState.isLoading && archive == null -> {
         LoadingStateView(modifier = Modifier.padding(innerPadding))
       }
-      uiState.error != null -> {
+      uiState.error != null && archive == null -> {
         ErrorStateView(
           message = uiState.error!!,
           onRetry = viewModel::load,
@@ -143,7 +148,10 @@ fun DetailScreen(
       }
       archive != null -> {
         val coverUrl = viewModel.repository.thumbnailUrl(archive.id, archive.isTankoubon)
+        val coverRequest = rememberThumbnailImageRequest(coverUrl, widthPx = 360, heightPx = 510)
+        val coverShape = remember { RoundedCornerShape(14.dp) }
         LazyColumn(
+          state = listState,
           modifier = Modifier
             .fillMaxSize()
             .padding(innerPadding),
@@ -157,14 +165,18 @@ fun DetailScreen(
               horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
               Card(
-                shape = RoundedCornerShape(14.dp),
+                shape = coverShape,
                 modifier = Modifier
                   .width(126.dp)
-                  .aspectRatio(0.71f),
+                  .aspectRatio(0.71f)
+                  .sharedCoverElement(
+                    transitionKey = transitionKey,
+                    clipShape = coverShape,
+                  ),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
               ) {
                 AsyncImage(
-                  model = coverUrl,
+                  model = coverRequest,
                   contentDescription = archive.title,
                   contentScale = ContentScale.Crop,
                   modifier = Modifier.fillMaxSize(),
@@ -240,6 +252,49 @@ fun DetailScreen(
             }
           }
 
+          // Inline loading/error indicator while full metadata loads below the Frame-1 hero
+          if (uiState.isLoading) {
+            item(key = "metadata_loading") {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(vertical = 4.dp),
+              ) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text(
+                  text = "正在加载标签与详情…",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+          } else if (uiState.error != null) {
+            item(key = "metadata_error") {
+              Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                shape = RoundedCornerShape(12.dp),
+              ) {
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Text(
+                    text = uiState.error!!,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.weight(1f),
+                  )
+                  FilledTonalButton(onClick = viewModel::load) {
+                    Text("重试")
+                  }
+                }
+              }
+            }
+          }
+
           // Summary
           if (archive.summary.isNotBlank()) {
             item(key = "summary") {
@@ -303,11 +358,16 @@ fun DetailScreen(
               Text("包含分卷 (${tank.archives.size})", style = MaterialTheme.typography.titleMedium)
             }
             itemsIndexed(tank.archives, key = { _, vol -> vol.id }) { idx, vol ->
+              val volTransitionKey = "tank_${archive.id}_${vol.id}"
+              val volDisplay = progressOverrides[vol.id]?.let { (prog, isNew) ->
+                vol.copy(progress = prog, isNew = isNew)
+              } ?: vol
               ArchiveListRow(
-                item = vol.copy(title = "${idx + 1}. ${vol.title}"),
+                item = volDisplay.copy(title = "${idx + 1}. ${volDisplay.title}"),
                 thumbnailUrl = viewModel.repository.thumbnailUrl(vol.id, false),
                 isBookmarked = vol.id in bookmarkedIds,
-                onClick = { onOpenVolume(vol) },
+                sharedTransitionKey = volTransitionKey,
+                onClick = { onOpenVolume(volDisplay, volTransitionKey) },
               )
             }
           } else if (!archive.isTankoubon) {

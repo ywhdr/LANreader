@@ -10,6 +10,16 @@ data object HomeKey : NavKey
 data class DetailKey(
   val archiveId: String,
   val isTankoubon: Boolean,
+  val initialTitle: String = "",
+  val initialPageCount: Int = 0,
+  val initialProgress: Int = 0,
+  val initialIsNew: Boolean = false,
+  val transitionKey: String = archiveId,
+) : NavKey
+
+@Serializable
+data class TagSearchKey(
+  val query: String,
 ) : NavKey
 
 @Serializable

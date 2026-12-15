@@ -31,9 +31,28 @@ class DetailViewModel(
   val repository: LrrRepository,
   val archiveId: String,
   val isTankoubon: Boolean,
+  initialTitle: String = "",
+  initialPageCount: Int = 0,
+  initialProgress: Int = 0,
+  initialIsNew: Boolean = false,
 ) : ViewModel() {
 
-  private val _uiState = MutableStateFlow(DetailUiState())
+  private val _uiState = MutableStateFlow(
+    DetailUiState(
+      isLoading = true,
+      archive = if (initialTitle.isNotBlank()) {
+        val override = repository.progressOverrides.value[archiveId]
+        ArchiveItem(
+          id = archiveId,
+          title = initialTitle,
+          pageCount = initialPageCount,
+          progress = override?.first ?: initialProgress,
+          isNew = override?.second ?: initialIsNew,
+          isTankoubon = isTankoubon,
+        )
+      } else null,
+    )
+  )
   val uiState: StateFlow<DetailUiState> = _uiState.asStateFlow()
 
   init {

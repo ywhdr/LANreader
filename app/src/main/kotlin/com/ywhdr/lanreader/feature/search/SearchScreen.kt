@@ -17,9 +17,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
@@ -57,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
+import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
@@ -76,8 +79,11 @@ fun SearchScreen(
   viewModel: SearchViewModel,
   initialQuery: String?,
   onInitialQueryConsumed: () -> Unit,
-  onOpenArchive: (ArchiveItem) -> Unit,
+  onOpenArchive: (ArchiveItem, String) -> Unit,
   onOpenSettings: () -> Unit,
+  pagingItems: LazyPagingItems<ArchiveItem> = viewModel.results.collectAsLazyPagingItems(),
+  resultsGridState: LazyGridState = rememberLazyGridState(),
+  historyListState: LazyListState = rememberLazyListState(),
   isChromeVisible: Boolean = true,
   onChromeVisibilityChange: (Boolean) -> Unit = {},
   scrollToTopTick: Int = 0,
@@ -85,16 +91,14 @@ fun SearchScreen(
 ) {
   val activeServer by viewModel.repository.activeServer.collectAsState()
   val bookmarkedIds by viewModel.repository.bookmarkedIds.collectAsState()
+  val progressOverrides by viewModel.repository.progressOverrides.collectAsState()
   val inputText by viewModel.inputText.collectAsState()
   val submittedQuery by viewModel.submittedQuery.collectAsState()
   val suggestions by viewModel.suggestions.collectAsState()
   val history by viewModel.searchHistory.collectAsState()
   val filter by viewModel.filter.collectAsState()
 
-  val pagingItems = viewModel.results.collectAsLazyPagingItems()
   var searchExpanded by rememberSaveable { mutableStateOf(false) }
-  val resultsGridState = rememberLazyGridState()
-  val historyListState = rememberLazyListState()
 
   val showingResults = submittedQuery.isNotBlank()
   val hasScrollableList = activeServer != null && !searchExpanded && if (showingResults) {
@@ -102,7 +106,7 @@ fun SearchScreen(
   } else {
     history.isNotEmpty()
   }
-  val isAtTop by remember(showingResults) {
+  val isAtTop by remember(showingResults, resultsGridState, historyListState) {
     derivedStateOf {
       if (showingResults) !resultsGridState.canScrollBackward else !historyListState.canScrollBackward
     }
@@ -126,8 +130,14 @@ fun SearchScreen(
     }
   }
 
+  var previousExpanded by remember { mutableStateOf(searchExpanded) }
+  var previousQuery by remember { mutableStateOf(submittedQuery) }
   LaunchedEffect(searchExpanded, submittedQuery) {
-    onChromeVisibilityChange(true)
+    if (searchExpanded != previousExpanded || submittedQuery != previousQuery) {
+      previousExpanded = searchExpanded
+      previousQuery = submittedQuery
+      onChromeVisibilityChange(true)
+    }
   }
 
   LaunchedEffect(scrollToTopTick) {
@@ -393,15 +403,22 @@ fun SearchScreen(
                   key = pagingItems.itemKey { it.id },
                   contentType = pagingItems.itemContentType { "search_grid" },
                 ) { index ->
-                  val item = pagingItems[index] ?: return@items
+                  val rawItem = pagingItems[index] ?: return@items
+                  val item = progressOverrides[rawItem.id]?.let { (prog, isNew) ->
+                    rawItem.copy(progress = prog, isNew = isNew)
+                  } ?: rawItem
                   val thumbUrl = remember(item.id, item.isTankoubon, activeServer?.baseUrl) {
                     viewModel.repository.thumbnailUrl(item.id, item.isTankoubon)
                   }
+                  val transitionKey = "search_${item.id}"
                   ArchiveGridCard(
                     item = item,
                     thumbnailUrl = thumbUrl,
                     isBookmarked = item.id in bookmarkedIds,
-                    onClick = remember(item.id) { { onOpenArchive(item) } },
+                    sharedTransitionKey = transitionKey,
+                    onClick = remember(item.id, item.title, item.pageCount, item.progress, item.isNew) {
+                      { onOpenArchive(item, transitionKey) }
+                    },
                   )
                 }
 

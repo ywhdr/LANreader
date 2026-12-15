@@ -60,6 +60,7 @@ import coil3.size.Precision
 import com.ywhdr.lanreader.core.model.ArchiveItem
 
 private val CardShape = RoundedCornerShape(14.dp)
+private val GridCoverShape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp)
 private val ThumbShape = RoundedCornerShape(10.dp)
 private val BadgeShape = RoundedCornerShape(6.dp)
 private val ListBadgeShape = RoundedCornerShape(bottomEnd = 8.dp)
@@ -71,24 +72,37 @@ private val CoverBottomScrim = Brush.verticalGradient(
 private val ProgressTrackColor = Color.White.copy(alpha = 0.25f)
 
 @Composable
-fun ArchiveGridCard(
-  item: ArchiveItem,
+fun rememberThumbnailImageRequest(
   thumbnailUrl: String?,
-  isBookmarked: Boolean,
-  onClick: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
+  widthPx: Int = 360,
+  heightPx: Int = 510,
+): ImageRequest? {
   val context = LocalContext.current
-  val imageRequest = remember(thumbnailUrl) {
+  return remember(thumbnailUrl, widthPx, heightPx) {
     thumbnailUrl?.let { url ->
+      val cacheKey = "thumb:$url"
       ImageRequest.Builder(context)
         .data(url)
-        .size(360, 510)
+        .memoryCacheKey(cacheKey)
+        .placeholderMemoryCacheKey(cacheKey)
+        .size(widthPx, heightPx)
         .precision(Precision.INEXACT)
         .crossfade(false)
         .build()
     }
   }
+}
+
+@Composable
+fun ArchiveGridCard(
+  item: ArchiveItem,
+  thumbnailUrl: String?,
+  isBookmarked: Boolean,
+  onClick: () -> Unit,
+  sharedTransitionKey: String? = null,
+  modifier: Modifier = Modifier,
+) {
+  val imageRequest = rememberThumbnailImageRequest(thumbnailUrl, widthPx = 360, heightPx = 510)
 
   Card(
     onClick = onClick,
@@ -109,7 +123,12 @@ fun ArchiveGridCard(
           model = imageRequest,
           contentDescription = item.title,
           contentScale = ContentScale.Crop,
-          modifier = Modifier.fillMaxSize(),
+          modifier = Modifier
+            .fillMaxSize()
+            .sharedCoverElement(
+              transitionKey = sharedTransitionKey,
+              clipShape = GridCoverShape,
+            ),
         )
 
         // Top badges row (lightweight Box + background instead of heavy nested Surface)
@@ -240,19 +259,10 @@ fun ArchiveListRow(
   isBookmarked: Boolean,
   onClick: () -> Unit,
   onBookmarkClick: (() -> Unit)? = null,
+  sharedTransitionKey: String? = null,
   modifier: Modifier = Modifier,
 ) {
-  val context = LocalContext.current
-  val imageRequest = remember(thumbnailUrl) {
-    thumbnailUrl?.let { url ->
-      ImageRequest.Builder(context)
-        .data(url)
-        .size(220, 310)
-        .precision(Precision.INEXACT)
-        .crossfade(false)
-        .build()
-    }
-  }
+  val imageRequest = rememberThumbnailImageRequest(thumbnailUrl, widthPx = 360, heightPx = 510)
 
   Card(
     onClick = onClick,
@@ -272,6 +282,10 @@ fun ArchiveListRow(
         modifier = Modifier
           .width(74.dp)
           .aspectRatio(0.72f)
+          .sharedCoverElement(
+            transitionKey = sharedTransitionKey,
+            clipShape = ThumbShape,
+          )
           .clip(ThumbShape)
           .background(MaterialTheme.colorScheme.surfaceContainerHighest),
       ) {

@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
-import androidx.paging.map
 import com.ywhdr.lanreader.core.data.LrrRepository
 import com.ywhdr.lanreader.core.model.ArchiveItem
 import com.ywhdr.lanreader.core.model.LibraryLayoutMode
@@ -68,13 +67,6 @@ class LibraryViewModel(
       repository.searchPager(filterState)
     }
   }.cachedIn(viewModelScope)
-    .combine(repository.progressOverrides) { pagingData, overrides ->
-      if (overrides.isEmpty()) pagingData
-      else pagingData.map { item ->
-        val override = overrides[item.id] ?: return@map item
-        item.copy(progress = override.first, isNew = override.second)
-      }
-    }
 
   fun selectCategory(categoryId: String) {
     _filter.update { it.copy(categoryId = categoryId) }
