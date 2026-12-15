@@ -2,6 +2,7 @@ package com.ywhdr.lanreader
 
 import android.content.Context
 import android.view.accessibility.AccessibilityManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.tween
@@ -282,6 +283,11 @@ fun MainNavigation(container: AppContainer) {
           }
 
           entry<DetailKey> { key ->
+            // Commit back only on gesture completion so starting/cancelling an edge swipe
+            // does not prematurely trigger SharedTransitionLayout's return animation.
+            BackHandler(enabled = backStack.lastOrNull() == key) {
+              backStack.removeLastOrNull()
+            }
             CompositionLocalProvider(LocalAnimatedVisibilityScope provides LocalNavAnimatedContentScope.current) {
               val cacheKey = "${key.archiveId}_${key.isTankoubon}_${key.transitionKey}"
               val detailVm = remember(cacheKey) {
@@ -320,6 +326,9 @@ fun MainNavigation(container: AppContainer) {
           }
 
           entry<TagSearchKey> { key ->
+            BackHandler(enabled = backStack.lastOrNull() == key) {
+              backStack.removeLastOrNull()
+            }
             CompositionLocalProvider(LocalAnimatedVisibilityScope provides LocalNavAnimatedContentScope.current) {
               val liveTriple = tagSearchStates[key.query]
               val retainedTriple = remember(key.query) { liveTriple }
@@ -341,6 +350,9 @@ fun MainNavigation(container: AppContainer) {
           }
 
           entry<ReaderKey> { key ->
+            BackHandler(enabled = backStack.lastOrNull() == key) {
+              backStack.removeLastOrNull()
+            }
             val readerVm = remember(key.archiveId, key.startPage, key.isTankoubon) {
               ReaderViewModel(
                 repository = container.repository,
